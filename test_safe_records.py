@@ -22,4 +22,16 @@ class Records(unittest.TestCase):
         dataset={'ds:4':[[None,[None,[],section]]]}
         self.assertEqual([r['appId'] for r in parse_search_dataset(dataset,specs,20)],['valid','second'])
         with self.assertRaises(ValueError): parse_search_dataset({'ds:4':[None]},specs,20)
+    def test_review_frames(self):
+        import json
+        from types import SimpleNamespace
+        from safe_records import parse_review_page
+        class Regex:
+            def findall(self,dom): return [dom]
+        regex=SimpleNamespace(REVIEWS=Regex())
+        frame=lambda payload: json.dumps([[None,None,payload]])
+        self.assertEqual(parse_review_page(frame(json.dumps([[['r']],['next']])),regex),([['r']],'next'))
+        self.assertEqual(parse_review_page(frame(json.dumps([None,None])),regex),([],None))
+        with self.assertRaises(ValueError): parse_review_page(frame(None),regex)
+        with self.assertRaises(ValueError): parse_review_page(frame(json.dumps([{}])),regex)
 if __name__=='__main__': unittest.main()
