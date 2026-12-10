@@ -91,3 +91,52 @@ def install_safe_parser():
         return parse_search_dataset(dataset,ElementSpecs,n_hits)
     gp.search=search
     logging.info('Installed null-safe Google Play search parser')
+
+    def reviews(app_id,lang='en',country='us',sort=None,count=100,**kwargs):
+        from urllib.request import Request
+        if sort is None: sort=gp.Sort.NEWEST
+        url=Formats.Reviews.build(lang=lang,country=country)
+        result=[]; seen=set(); token=None; cursors=set()
+        while len(result)<count:
+            body=Formats.Reviews.build_body(app_id,sort.value,count-len(result),'null','null',token)
+            if isinstance(body,str): body=body.encode()
+            req=Request(url,data=body,headers={'content-type':'application/x-www-form-urlencoded'})
+            with urlopen(req,timeout=kwargs.get('timeout') or 30) as response:
+                dom=response.read().decode('utf-8')
+            items,next_token=parse_review_page(dom,Regex,token)
+            for card in items:
+                if not isinstance(card,list): continue
+                row={}
+                for key,spec in ElementSpecs.Review.items():
+                    try: row[key]=spec.extract_content(card)
+                    except (TypeError,IndexError,KeyError,AttributeError,ValueError): row[key]=None
+                rid=row.get('reviewId')
+                if isinstance(rid,str) and rid not in seen:
+                    result.append(row); seen.add(rid)
+            if not next_token: break
+            if next_token in cursors: raise ValueError('Repeated review cursor')
+            cursors.add(next_token)
+            if len(cursors)>=20: raise ValueError('Review pagination safety limit')
+            token=next_token
+            if len(seen)==0: raise ValueError('Review page has no valid IDs')
+        return result[:count],None
+    gp.reviews=reviews
+
+def parse_review_page(dom,regex,token=None):
+    import json
+    matches=regex.REVIEWS.findall(dom)
+    if not matches: raise ValueError('Missing review response frame')
+    frame=at(json.loads(matches[0]),0)
+    payload=at(frame,2)
+    if payload is None:
+        if token and at(frame,5)==[3]: return [],None
+        raise ValueError('Missing review payload')
+    if not isinstance(payload,str): raise ValueError('Invalid review payload type')
+    page=json.loads(payload)
+    if not isinstance(page,list) or not page: raise ValueError('Invalid review page')
+    items=page[0]
+    if items is None: items=[]
+    if not isinstance(items,list): raise ValueError('Invalid review items')
+    cursor=at(page,1)
+    next_token=cursor[-1] if isinstance(cursor,list) and cursor else None
+    return items,next_token if isinstance(next_token,str) and next_token else None
