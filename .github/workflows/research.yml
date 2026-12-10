@@ -11,7 +11,7 @@ jobs:
   research:
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -24,10 +24,23 @@ jobs:
           python-version: '3.11'
       - run: pip install -r requirements.txt
       - run: python -m py_compile collect.py merge.py
+      - uses: actions/cache/restore@v4
+        with:
+          path: results/research.sqlite
+          key: checkpoint-v1-${{ matrix.country }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            checkpoint-v1-${{ matrix.country }}-${{ github.run_id }}-
+            checkpoint-v1-${{ matrix.country }}-
       - run: python -u collect.py --countries ${{ matrix.country }} --limit 20 --reviews 50
+      - uses: actions/cache/save@v4
+        if: always() && hashFiles('results/research.sqlite') != ''
+        with:
+          path: results/research.sqlite
+          key: checkpoint-v1-${{ matrix.country }}-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          overwrite: true
           name: country-${{ matrix.country }}
           path: results/
           retention-days: 14
@@ -49,6 +62,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          overwrite: true
           name: app-research-${{ github.run_id }}
           path: results/
           retention-days: 14
