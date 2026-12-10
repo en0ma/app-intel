@@ -31,16 +31,16 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           github-token: ${{ github.token }}
-          run-id: 48569276567
+          run-id: 48600117830
           name: recovery-${{ matrix.country }}-${{ matrix.platform }}
           path: results
       - run: rm -f results/complete.flag results/status.json
       - uses: actions/cache/restore@v5
         with:
           path: results/research.sqlite
-          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: checkpoint-v10-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-
+            checkpoint-v10-${{ matrix.country }}-${{ matrix.platform }}-
       - name: Validate baseline
         run: python -c "import sqlite3; d=sqlite3.connect('results/research.sqlite'); assert d.execute('pragma integrity_check').fetchone()[0]=='ok'; assert d.execute('select count(*) from apps').fetchone()[0]>0"
       - name: Check existing platform coverage
@@ -77,7 +77,7 @@ jobs:
         if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-1
+          key: checkpoint-v10-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-1
       - name: Collect slice 2
         if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
@@ -93,7 +93,7 @@ jobs:
         if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-2
+          key: checkpoint-v10-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-2
       - name: Collect slice 3
         if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
@@ -109,7 +109,7 @@ jobs:
         if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-3
+          key: checkpoint-v10-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-3
       - name: Collect slice 4
         if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
@@ -125,7 +125,7 @@ jobs:
         if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-4
+          key: checkpoint-v10-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-4
       - name: Collect slice 5
         if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
@@ -141,7 +141,7 @@ jobs:
         if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-5
+          key: checkpoint-v10-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-5
       - name: Collect slice 6
         if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
@@ -157,7 +157,7 @@ jobs:
         if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-6
+          key: checkpoint-v10-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-6
       - name: Collect slice 7
         if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
@@ -173,7 +173,7 @@ jobs:
         if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-7
+          key: checkpoint-v10-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-7
       - name: Collect slice 8
         if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
@@ -189,7 +189,7 @@ jobs:
         if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-8
+          key: checkpoint-v10-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-8
       - name: Collect slice 9
         if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
@@ -205,7 +205,7 @@ jobs:
         if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-9
+          key: checkpoint-v10-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-9
       - name: Collect slice 10
         if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
@@ -221,13 +221,13 @@ jobs:
         if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-10
+          key: checkpoint-v10-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-10
       - name: Save final checkpoint
         if: always() && hashFiles('results/research.sqlite') != ''
         uses: actions/cache/save@v5
         with:
           path: results/research.sqlite
-          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-final
+          key: checkpoint-v10-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-final
       - name: Report coverage
         run: |
           if [ ! -f results/complete.flag ]; then echo "::warning::Partial platform coverage"; fi
@@ -259,16 +259,16 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           github-token: ${{ github.token }}
-          run-id: 48569276567
+          run-id: 48600117830
           name: recovery-${{ matrix.country }}-${{ matrix.platform }}
           path: results
       - run: rm -f results/complete.flag results/status.json
       - uses: actions/cache/restore@v5
         with:
           path: results/research.sqlite
-          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: checkpoint-v10-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-
+            checkpoint-v10-${{ matrix.country }}-${{ matrix.platform }}-
       - name: Validate baseline
         run: python -c "import sqlite3; d=sqlite3.connect('results/research.sqlite'); assert d.execute('pragma integrity_check').fetchone()[0]=='ok'; assert d.execute('select count(*) from apps').fetchone()[0]>0"
       - name: Check existing platform coverage
@@ -305,7 +305,7 @@ jobs:
         if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-1
+          key: checkpoint-v10-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-1
       - name: Collect slice 2
         if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
@@ -321,7 +321,7 @@ jobs:
         if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-2
+          key: checkpoint-v10-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-2
       - name: Collect slice 3
         if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
@@ -337,7 +337,7 @@ jobs:
         if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-3
+          key: checkpoint-v10-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-3
       - name: Collect slice 4
         if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
@@ -353,7 +353,7 @@ jobs:
         if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-4
+          key: checkpoint-v10-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-4
       - name: Collect slice 5
         if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
@@ -369,7 +369,7 @@ jobs:
         if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-5
+          key: checkpoint-v10-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-5
       - name: Collect slice 6
         if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
@@ -385,7 +385,7 @@ jobs:
         if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-6
+          key: checkpoint-v10-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-6
       - name: Collect slice 7
         if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
@@ -401,7 +401,7 @@ jobs:
         if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-7
+          key: checkpoint-v10-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-7
       - name: Collect slice 8
         if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
@@ -417,7 +417,7 @@ jobs:
         if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-8
+          key: checkpoint-v10-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-8
       - name: Collect slice 9
         if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
@@ -433,7 +433,7 @@ jobs:
         if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-9
+          key: checkpoint-v10-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-9
       - name: Collect slice 10
         if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
@@ -449,13 +449,13 @@ jobs:
         if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-10
+          key: checkpoint-v10-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-10
       - name: Save final checkpoint
         if: always() && hashFiles('results/research.sqlite') != ''
         uses: actions/cache/save@v5
         with:
           path: results/research.sqlite
-          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-final
+          key: checkpoint-v10-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-final
       - name: Report coverage
         run: |
           if [ ! -f results/complete.flag ]; then echo "::warning::Partial platform coverage"; fi
@@ -477,8 +477,8 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           github-token: ${{ github.token }}
-          run-id: 48556635985
-          pattern: country-*
+          run-id: 48600117830
+          pattern: recovery-*
           path: shards/baseline
       - uses: actions/download-artifact@v7
         with:
