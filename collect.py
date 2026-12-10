@@ -1,0 +1,78 @@
+import argparse, sqlite3, json, urllib.request, urllib.parse, time, re, csv, os
+from datetime import datetime, timezone
+from pathlib import Path
+p=argparse.ArgumentParser()
+p.add_argument('--countries',default='us,gb')
+p.add_argument('--limit',type=int,default=10)
+p.add_argument('--reviews',type=int,default=20)
+p.add_argument('--terms',default='productivity,utilities,finance,health,education,lifestyle,travel,shopping,food,home,caregiving,games,social,music,weather')
+a=p.parse_args()
+root=Path('results'); root.mkdir(exist_ok=True)
+db=sqlite3.connect(root/'research.sqlite')
+db.executescript("""CREATE TABLE IF NOT EXISTS apps(platform TEXT,id TEXT,country TEXT,name TEXT,rating REAL,rating_count INTEGER,installs TEXT,source TEXT,observed TEXT,PRIMARY KEY(platform,id,country)); CREATE TABLE IF NOT EXISTS reviews(platform TEXT,app_id TEXT,country TEXT,id TEXT,stars INTEGER,body TEXT,source TEXT,PRIMARY KEY(platform,app_id,country,id)); CREATE TABLE IF NOT EXISTS errors(stage TEXT,context TEXT,message TEXT);""")
+import google_play_scraper as gp
+def get(url):
+    with urllib.request.urlopen(url,timeout=25) as r: return json.load(r)
+def err(stage,ctx,e):
+    db.execute('INSERT INTO errors VALUES(?,?,?)',(stage,ctx,str(e))); db.commit(); print(stage,ctx,e,flush=True)
+now=datetime.now(timezone.utc).isoformat()
+for c in a.countries.split(','):
+    for term in a.terms.split(','):
+        try:
+            url='https://itunes.apple.com/search?'+urllib.parse.urlencode(dict(term=term,entity='software',country=c,limit=min(a.limit,200)))
+            for x in get(url).get('results',[]):
+                db.execute('INSERT OR REPLACE INTO apps VALUES(?,?,?,?,?,?,?,?,?)',('ios',str(x['trackId']),c,x.get('trackName'),x.get('averageUserRating'),x.get('userRatingCount'),None,x.get('trackViewUrl'),now))
+            db.commit()
+        except Exception as e: err('ios search',c+':'+term,e)
+        time.sleep(3)
+        try:
+            for x in gp.search(term,lang='en',country=c,n_hits=min(a.limit,30)):
+                i=x['appId']
+                db.execute('INSERT OR REPLACE INTO apps VALUES(?,?,?,?,?,?,?,?,?)',('android',i,c,x.get('title'),x.get('score'),x.get('ratings'),x.get('installs'),'https://play.google.com/store/apps/details?id='+i,now))
+            db.commit()
+        except Exception as e: err('android search',c+':'+term,e)
+        time.sleep(2)
+for platform,i,c,source in db.execute('SELECT platform,id,country,source FROM apps').fetchall():
+    try:
+        if platform=='ios':
+            n=0
+            for page in range(1,min(10,(a.reviews+49)//50)+1):
+                url=f'https://itunes.apple.com/{c}/rss/customerreviews/page={page}/id={i}/sortby=mostrecent/json'
+                for x in get(url).get('feed',{}).get('entry',[]):
+                    if 'im:rating' not in x or n>=a.reviews: continue
+                    db.execute('INSERT OR REPLACE INTO reviews VALUES(?,?,?,?,?,?,?)',(platform,i,c,x['id']['label'],int(x['im:rating']['label']),x['content']['label'],url)); n+=1
+                time.sleep(3)
+        else:
+            rows,_=gp.reviews(i,lang='en',country=c,sort=gp.Sort.NEWEST,count=a.reviews)
+            for x in rows:
+                db.execute('INSERT OR REPLACE INTO reviews VALUES(?,?,?,?,?,?,?)',(platform,i,c,x['reviewId'],x['score'],x['content'],source))
+        db.commit()
+    except Exception as e: err('reviews',platform+':'+i+':'+c,e)
+    time.sleep(2)
+patterns={'pricing':r'price|subscription|paywall|expensive','reliability':r'crash|freeze|bug|broken','workflow':r'workflow|too many steps|manual|tedious','organization':r'categor|folder|search|group','scheduling':r'schedule|reminder|shift','feature request':r'\b(wish|please add|would like|should add|missing)\b','support':r'support|contact.*developer'}
+with (root/'themes.csv').open('w',newline='') as f:
+    w=csv.writer(f); w.writerow(['theme','matching_low_rating_reviews','distinct_apps'])
+    rows=db.execute('SELECT platform,app_id,body FROM reviews WHERE stars<=3 GROUP BY platform,app_id,id').fetchall()
+    for k,v in patterns.items():
+        hits=[(p,i) for p,i,b in rows if re.search(v,b or '',re.I)]
+        w.writerow([k,len(hits),len(set(hits))])
+summary=['# App research results','Live data only; no seed records. Keyword matches are exploratory, not validated opportunities.','| Platform | App-country records | Review-country records |','|---|---:|---:|']
+ok=True
+for platform in ['ios','android']:
+    apps=db.execute('SELECT count(*) FROM apps WHERE platform=?',(platform,)).fetchone()[0]
+    reviews=db.execute('SELECT count(*) FROM reviews WHERE platform=?',(platform,)).fetchone()[0]
+    summary.append(f'| {platform} | {apps} | {reviews} |')
+    ok=ok and apps>0 and reviews>0
+for table in ['apps','reviews','errors']:
+    cur=db.execute('SELECT * FROM '+table)
+    with (root/(table+'.csv')).open('w',newline='') as f:
+        w=csv.writer(f); w.writerow([x[0] for x in cur.description]); w.writerows(cur)
+summary.append('Collection errors: '+str(db.execute('SELECT count(*) FROM errors').fetchone()[0]))
+summary.append('Raw reviews and SQLite remain on the runner; public artifacts contain only app metadata, error logs and aggregate themes.')
+report='\n'.join(summary)+'\n'
+(root/'summary.md').write_text(report)
+if os.getenv('GITHUB_STEP_SUMMARY'):
+    with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f: f.write(report)
+print(report)
+db.close()
+if not ok: raise SystemExit('Incomplete collection: at least one store returned no apps or reviews')
