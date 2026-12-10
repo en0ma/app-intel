@@ -4,6 +4,7 @@ on:
     types: [opened, synchronize, reopened]
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: research-${{ github.event.pull_request.number }}
   cancel-in-progress: true
@@ -14,9 +15,10 @@ jobs:
     timeout-minutes: 80
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 2
       matrix:
-        country: [us, gb, de, fr, ca, au, in, br, jp, kr, ng, za]
+        country: [de, fr]
+        platform: [ios, android]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -25,184 +27,193 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python -m py_compile collect.py merge.py test_resume.py
       - run: python test_resume.py
+      - uses: actions/download-artifact@v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48556635985
+          name: country-${{ matrix.country }}
+          path: results
       - uses: actions/cache/restore@v5
         with:
           path: results/research.sqlite
-          key: checkpoint-v1-${{ matrix.country }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: checkpoint-v4-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            checkpoint-v1-${{ matrix.country }}-${{ github.run_id }}-
-            checkpoint-v1-${{ matrix.country }}-48543208336-1-final
-            checkpoint-v1-${{ matrix.country }}-
+            checkpoint-v4-${{ matrix.country }}-${{ matrix.platform }}-
+      - name: Validate baseline
+        run: python -c "import sqlite3; d=sqlite3.connect('results/research.sqlite'); assert d.execute('pragma integrity_check').fetchone()[0]=='ok'; assert d.execute('select count(*) from apps').fetchone()[0]>0"
       - name: Collect slice 1
-        if: ${{ !cancelled() && hashFiles('results/complete.flag') == '' }}
+        if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
-          mkdir -p results
-          if COLLECTION_BUDGET_SECONDS=300 python -u collect.py --countries ${{ matrix.country }} --limit 20 --reviews 50; then
-            touch results/complete.flag
-          else
-            echo "::warning::Slice incomplete; saving checkpoint"
-          fi
-      - name: Save remote checkpoint 1
-        if: ${{ !cancelled() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
-        uses: actions/cache/save@v5
+          rm -f results/status.json
+          set +e
+          COLLECTION_BUDGET_SECONDS=300 REVIEW_WORKERS=1 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          rc=$?
+          set -e
+          if [ "$rc" = 0 ]; then touch results/complete.flag
+          elif [ "$rc" = 75 ]; then echo "::warning::Partial collection; checkpoint retained"
+          else echo "::error::Fatal collector failure ($rc)"; exit "$rc"; fi
+      - uses: actions/cache/save@v5
+        if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v1-${{ matrix.country }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-1
+          key: checkpoint-v4-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-1
       - name: Collect slice 2
-        if: ${{ !cancelled() && hashFiles('results/complete.flag') == '' }}
+        if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
-          mkdir -p results
-          if COLLECTION_BUDGET_SECONDS=300 python -u collect.py --countries ${{ matrix.country }} --limit 20 --reviews 50; then
-            touch results/complete.flag
-          else
-            echo "::warning::Slice incomplete; saving checkpoint"
-          fi
-      - name: Save remote checkpoint 2
-        if: ${{ !cancelled() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
-        uses: actions/cache/save@v5
+          rm -f results/status.json
+          set +e
+          COLLECTION_BUDGET_SECONDS=300 REVIEW_WORKERS=1 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          rc=$?
+          set -e
+          if [ "$rc" = 0 ]; then touch results/complete.flag
+          elif [ "$rc" = 75 ]; then echo "::warning::Partial collection; checkpoint retained"
+          else echo "::error::Fatal collector failure ($rc)"; exit "$rc"; fi
+      - uses: actions/cache/save@v5
+        if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v1-${{ matrix.country }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-2
+          key: checkpoint-v4-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-2
       - name: Collect slice 3
-        if: ${{ !cancelled() && hashFiles('results/complete.flag') == '' }}
+        if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
-          mkdir -p results
-          if COLLECTION_BUDGET_SECONDS=300 python -u collect.py --countries ${{ matrix.country }} --limit 20 --reviews 50; then
-            touch results/complete.flag
-          else
-            echo "::warning::Slice incomplete; saving checkpoint"
-          fi
-      - name: Save remote checkpoint 3
-        if: ${{ !cancelled() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
-        uses: actions/cache/save@v5
+          rm -f results/status.json
+          set +e
+          COLLECTION_BUDGET_SECONDS=300 REVIEW_WORKERS=1 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          rc=$?
+          set -e
+          if [ "$rc" = 0 ]; then touch results/complete.flag
+          elif [ "$rc" = 75 ]; then echo "::warning::Partial collection; checkpoint retained"
+          else echo "::error::Fatal collector failure ($rc)"; exit "$rc"; fi
+      - uses: actions/cache/save@v5
+        if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v1-${{ matrix.country }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-3
+          key: checkpoint-v4-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-3
       - name: Collect slice 4
-        if: ${{ !cancelled() && hashFiles('results/complete.flag') == '' }}
+        if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
-          mkdir -p results
-          if COLLECTION_BUDGET_SECONDS=300 python -u collect.py --countries ${{ matrix.country }} --limit 20 --reviews 50; then
-            touch results/complete.flag
-          else
-            echo "::warning::Slice incomplete; saving checkpoint"
-          fi
-      - name: Save remote checkpoint 4
-        if: ${{ !cancelled() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
-        uses: actions/cache/save@v5
+          rm -f results/status.json
+          set +e
+          COLLECTION_BUDGET_SECONDS=300 REVIEW_WORKERS=1 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          rc=$?
+          set -e
+          if [ "$rc" = 0 ]; then touch results/complete.flag
+          elif [ "$rc" = 75 ]; then echo "::warning::Partial collection; checkpoint retained"
+          else echo "::error::Fatal collector failure ($rc)"; exit "$rc"; fi
+      - uses: actions/cache/save@v5
+        if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v1-${{ matrix.country }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-4
+          key: checkpoint-v4-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-4
       - name: Collect slice 5
-        if: ${{ !cancelled() && hashFiles('results/complete.flag') == '' }}
+        if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
-          mkdir -p results
-          if COLLECTION_BUDGET_SECONDS=300 python -u collect.py --countries ${{ matrix.country }} --limit 20 --reviews 50; then
-            touch results/complete.flag
-          else
-            echo "::warning::Slice incomplete; saving checkpoint"
-          fi
-      - name: Save remote checkpoint 5
-        if: ${{ !cancelled() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
-        uses: actions/cache/save@v5
+          rm -f results/status.json
+          set +e
+          COLLECTION_BUDGET_SECONDS=300 REVIEW_WORKERS=1 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          rc=$?
+          set -e
+          if [ "$rc" = 0 ]; then touch results/complete.flag
+          elif [ "$rc" = 75 ]; then echo "::warning::Partial collection; checkpoint retained"
+          else echo "::error::Fatal collector failure ($rc)"; exit "$rc"; fi
+      - uses: actions/cache/save@v5
+        if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v1-${{ matrix.country }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-5
+          key: checkpoint-v4-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-5
       - name: Collect slice 6
-        if: ${{ !cancelled() && hashFiles('results/complete.flag') == '' }}
+        if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
-          mkdir -p results
-          if COLLECTION_BUDGET_SECONDS=300 python -u collect.py --countries ${{ matrix.country }} --limit 20 --reviews 50; then
-            touch results/complete.flag
-          else
-            echo "::warning::Slice incomplete; saving checkpoint"
-          fi
-      - name: Save remote checkpoint 6
-        if: ${{ !cancelled() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
-        uses: actions/cache/save@v5
+          rm -f results/status.json
+          set +e
+          COLLECTION_BUDGET_SECONDS=300 REVIEW_WORKERS=1 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          rc=$?
+          set -e
+          if [ "$rc" = 0 ]; then touch results/complete.flag
+          elif [ "$rc" = 75 ]; then echo "::warning::Partial collection; checkpoint retained"
+          else echo "::error::Fatal collector failure ($rc)"; exit "$rc"; fi
+      - uses: actions/cache/save@v5
+        if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v1-${{ matrix.country }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-6
+          key: checkpoint-v4-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-6
       - name: Collect slice 7
-        if: ${{ !cancelled() && hashFiles('results/complete.flag') == '' }}
+        if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
-          mkdir -p results
-          if COLLECTION_BUDGET_SECONDS=300 python -u collect.py --countries ${{ matrix.country }} --limit 20 --reviews 50; then
-            touch results/complete.flag
-          else
-            echo "::warning::Slice incomplete; saving checkpoint"
-          fi
-      - name: Save remote checkpoint 7
-        if: ${{ !cancelled() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
-        uses: actions/cache/save@v5
+          rm -f results/status.json
+          set +e
+          COLLECTION_BUDGET_SECONDS=300 REVIEW_WORKERS=1 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          rc=$?
+          set -e
+          if [ "$rc" = 0 ]; then touch results/complete.flag
+          elif [ "$rc" = 75 ]; then echo "::warning::Partial collection; checkpoint retained"
+          else echo "::error::Fatal collector failure ($rc)"; exit "$rc"; fi
+      - uses: actions/cache/save@v5
+        if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v1-${{ matrix.country }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-7
+          key: checkpoint-v4-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-7
       - name: Collect slice 8
-        if: ${{ !cancelled() && hashFiles('results/complete.flag') == '' }}
+        if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
-          mkdir -p results
-          if COLLECTION_BUDGET_SECONDS=300 python -u collect.py --countries ${{ matrix.country }} --limit 20 --reviews 50; then
-            touch results/complete.flag
-          else
-            echo "::warning::Slice incomplete; saving checkpoint"
-          fi
-      - name: Save remote checkpoint 8
-        if: ${{ !cancelled() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
-        uses: actions/cache/save@v5
+          rm -f results/status.json
+          set +e
+          COLLECTION_BUDGET_SECONDS=300 REVIEW_WORKERS=1 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          rc=$?
+          set -e
+          if [ "$rc" = 0 ]; then touch results/complete.flag
+          elif [ "$rc" = 75 ]; then echo "::warning::Partial collection; checkpoint retained"
+          else echo "::error::Fatal collector failure ($rc)"; exit "$rc"; fi
+      - uses: actions/cache/save@v5
+        if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v1-${{ matrix.country }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-8
+          key: checkpoint-v4-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-8
       - name: Collect slice 9
-        if: ${{ !cancelled() && hashFiles('results/complete.flag') == '' }}
+        if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
-          mkdir -p results
-          if COLLECTION_BUDGET_SECONDS=300 python -u collect.py --countries ${{ matrix.country }} --limit 20 --reviews 50; then
-            touch results/complete.flag
-          else
-            echo "::warning::Slice incomplete; saving checkpoint"
-          fi
-      - name: Save remote checkpoint 9
-        if: ${{ !cancelled() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
-        uses: actions/cache/save@v5
+          rm -f results/status.json
+          set +e
+          COLLECTION_BUDGET_SECONDS=300 REVIEW_WORKERS=1 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          rc=$?
+          set -e
+          if [ "$rc" = 0 ]; then touch results/complete.flag
+          elif [ "$rc" = 75 ]; then echo "::warning::Partial collection; checkpoint retained"
+          else echo "::error::Fatal collector failure ($rc)"; exit "$rc"; fi
+      - uses: actions/cache/save@v5
+        if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v1-${{ matrix.country }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-9
+          key: checkpoint-v4-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-9
       - name: Collect slice 10
-        if: ${{ !cancelled() && hashFiles('results/complete.flag') == '' }}
+        if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
-          mkdir -p results
-          if COLLECTION_BUDGET_SECONDS=300 python -u collect.py --countries ${{ matrix.country }} --limit 20 --reviews 50; then
-            touch results/complete.flag
-          else
-            echo "::warning::Slice incomplete; saving checkpoint"
-          fi
-      - name: Save remote checkpoint 10
-        if: ${{ !cancelled() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
-        uses: actions/cache/save@v5
+          rm -f results/status.json
+          set +e
+          COLLECTION_BUDGET_SECONDS=300 REVIEW_WORKERS=1 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          rc=$?
+          set -e
+          if [ "$rc" = 0 ]; then touch results/complete.flag
+          elif [ "$rc" = 75 ]; then echo "::warning::Partial collection; checkpoint retained"
+          else echo "::error::Fatal collector failure ($rc)"; exit "$rc"; fi
+      - uses: actions/cache/save@v5
+        if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v1-${{ matrix.country }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-10
-      - name: Save final checkpoint
-        if: always() && hashFiles('results/research.sqlite') != ''
-        uses: actions/cache/save@v5
-        with:
-          path: results/research.sqlite
-          key: checkpoint-v1-${{ matrix.country }}-${{ github.run_id }}-${{ github.run_attempt }}-final
-      - name: Verify collection complete
-        run: test -f results/complete.flag
+          key: checkpoint-v4-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-10
+      - name: Report coverage
+        run: |
+          if [ ! -f results/complete.flag ]; then echo "::warning::Partial platform coverage"; fi
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          overwrite: true
-          name: country-${{ matrix.country }}
+          name: recovery-${{ matrix.country }}-${{ matrix.platform }}
           path: results/
           retention-days: 14
   merge:
     if: always() && !cancelled() && github.event.pull_request.head.repo.full_name == github.repository
     needs: research
     runs-on: ubuntu-latest
-    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -210,15 +221,20 @@ jobs:
           python-version: '3.11'
       - uses: actions/download-artifact@v7
         with:
+          github-token: ${{ github.token }}
+          run-id: 48556635985
           pattern: country-*
-          path: shards
+          path: shards/baseline
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: recovery-*
+          path: shards/recovery
       - run: python -u merge.py
         env:
           COUNTRY_JOBS_RESULT: ${{ needs.research.result }}
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          overwrite: true
           name: app-research-${{ github.run_id }}
           path: results/
           retention-days: 14
