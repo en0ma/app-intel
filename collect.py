@@ -19,7 +19,10 @@ logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(messa
 started=time.monotonic()
 scope=hashlib.sha256(json.dumps([a.limit,a.reviews,a.terms]).encode()).hexdigest()
 db.execute('CREATE TABLE IF NOT EXISTS checkpoints(scope TEXT,stage TEXT,context TEXT,PRIMARY KEY(scope,stage,context))')
+db.execute("CREATE TABLE IF NOT EXISTS task_status(scope TEXT,context TEXT,status TEXT,detail TEXT,PRIMARY KEY(scope,context))")
+if os.getenv('STRICT_COVERAGE','0')=='1': db.execute("DELETE FROM checkpoints WHERE scope=? AND stage='reviews' AND context IN (SELECT a.platform||':'||a.id||':'||a.country FROM apps a WHERE (SELECT count(*) FROM reviews r WHERE r.platform=a.platform AND r.app_id=a.id AND r.country=a.country)<? AND NOT EXISTS (SELECT 1 FROM task_status s WHERE s.scope=? AND s.context=a.platform||':'||a.id||':'||a.country AND s.status='EXHAUSTED'))",(scope,a.reviews,scope))
 db.commit()
+initial_errors=db.execute('SELECT count(*) FROM errors').fetchone()[0]
 class AlreadyDone(Exception): pass
 def done(stage,context):
     return db.execute('SELECT 1 FROM checkpoints WHERE scope=? AND stage=? AND context=?',(scope,stage,context)).fetchone() is not None
@@ -111,7 +114,7 @@ def get(url):
 def err(stage,ctx,e):
     global failed_tasks
     failed_tasks+=1
-    db.execute('INSERT INTO errors VALUES(?,?,?)',(stage,ctx,str(e))); db.commit(); print(stage,ctx,e,flush=True)
+    db.execute('INSERT INTO errors VALUES(?,?,?)',(stage,ctx,str(e))); db.execute('INSERT OR REPLACE INTO task_status VALUES(?,?,?,?)',(scope,ctx,'DEFERRED' if status_code(e)==429 or isinstance(e,DeferredRateLimit) else 'FAILED',type(e).__name__+': '+str(e))); db.commit(); logging.error('stage=%s context=%s type=%s http=%s detail=%s',stage,ctx,type(e).__name__,status_code(e),e)
 now=datetime.now(timezone.utc).isoformat()
 for c in a.countries.split(','):
     for ti,term in enumerate(a.terms.split(','),1):
@@ -217,7 +220,14 @@ with ThreadPoolExecutor(max_workers=workers) as pool:
             try:
                 rows=future.result()
                 db.executemany('INSERT OR REPLACE INTO reviews VALUES(?,?,?,?,?,?,?)',rows)
-                mark('reviews',ctx)
+                count=db.execute('SELECT count(*) FROM reviews WHERE platform=? AND app_id=? AND country=?',t[:3]).fetchone()[0]
+                state='COMPLETE' if count>=a.reviews else ('EMPTY_UNVERIFIED' if count==0 else 'PARTIAL')
+                db.execute('INSERT OR REPLACE INTO task_status VALUES(?,?,?,?)',(scope,ctx,state,f'{count}/{a.reviews} unique reviews'))
+                if state=='COMPLETE' or os.getenv('STRICT_COVERAGE','0')!='1': mark('reviews',ctx)
+                else:
+                    failed_tasks+=1
+                    logging.warning('coverage=%s context=%s count=%d target=%d',state,ctx,count,a.reviews)
+                    db.commit()
             except Exception as e:
                 err('reviews',ctx,e)
                 if t[0]=='android' and status_code(e)==429:
@@ -255,7 +265,11 @@ report='\n'.join(summary)+'\n'
 if os.getenv('GITHUB_STEP_SUMMARY'):
     with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f: f.write(report)
 print(report)
-status='partial' if paused or failed_tasks or not ok else 'complete'
+missing_searches=[p+':'+country+':'+term for p in ('ios','android') if a.platform in ('both',p) for country in a.countries.split(',') for term in a.terms.split(',') if not done(p+' search',country+':'+term)]
+missing_reviews=[ ':'.join(t[:3]) for t in targets if not done('reviews',':'.join(t[:3]))]
+status='partial' if paused or failed_tasks or not ok or missing_searches or missing_reviews else 'complete'
+(root/'coverage.json').write_text(json.dumps({'missing_searches':missing_searches,'missing_reviews':missing_reviews,'historical_errors':initial_errors,'current_errors':db.execute('SELECT count(*) FROM errors').fetchone()[0]-initial_errors,'task_status':db.execute('SELECT context,status,detail FROM task_status WHERE scope=?',(scope,)).fetchall()},indent=2))
+logging.info('coverage status=%s missing_searches=%d missing_reviews=%d historical_errors=%d',status,len(missing_searches),len(missing_reviews),initial_errors)
 (root/'status.json').write_text(json.dumps({'status':status,'platform':a.platform,'country':a.countries,'unfinished_attempts':failed_tasks}))
 db.close()
 if status=='partial': raise SystemExit(75)
