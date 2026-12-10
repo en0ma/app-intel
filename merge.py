@@ -61,7 +61,7 @@ countries=db.execute('SELECT count(DISTINCT country) FROM apps').fetchone()[0]
 coverage=db.execute('SELECT country,platform,count(*) FROM apps GROUP BY country,platform').fetchall()
 import json
 statuses=[json.loads(p.read_text()) for p in Path('shards/recovery').rglob('status.json')]
-status='fatal' if countries!=12 or os.getenv('COUNTRY_JOBS_RESULT') not in (None,'success') else ('partial' if len(statuses)!=4 or any(s['status']!='complete' for s in statuses) or len(coverage)!=24 else 'complete')
+status='fatal' if countries!=12 or os.getenv('COUNTRY_JOBS_RESULT') not in (None,'success') else ('partial' if len(statuses)!=24 or any(s['status']!='complete' for s in statuses) or len(coverage)!=24 else 'complete')
 (out/'status.json').write_text(json.dumps({'status':status,'countries':countries,'coverage':coverage,'recovery':statuses},indent=2))
 print('Collection status:',status)
 db.close()
