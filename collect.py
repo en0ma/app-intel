@@ -35,16 +35,27 @@ def progress(stage,done,total,context=''):
         remaining=db.execute("SELECT count(*) FROM apps a WHERE NOT EXISTS (SELECT 1 FROM checkpoints k WHERE k.scope=? AND k.stage='reviews' AND k.context=a.platform||':'||a.id||':'||a.country)",(scope,)).fetchone()[0]
         logging.info('review tasks remaining=%d',remaining)
     db.commit()
+def status_code(e):
+    if isinstance(e,urllib.error.HTTPError): return e.code
+    m=re.search(r'Status code (\\d{3})',str(e),re.I)
+    return int(m.group(1)) if m else None
+db.execute('CREATE TABLE IF NOT EXISTS cooldowns(platform TEXT PRIMARY KEY,until REAL)')
+row=db.execute("SELECT until FROM cooldowns WHERE platform='android'").fetchone()
+android_blocked_until=row[0] if row else 0.0
 def retry(fn,*args,**kwargs):
     for attempt in range(3):
         try: return fn(*args,**kwargs)
         except Exception as e:
-            if attempt==2 or not isinstance(e,(urllib.error.URLError,TimeoutError,ConnectionError,socket.timeout)) or (isinstance(e,urllib.error.HTTPError) and e.code not in (408,429,500,502,503,504)): raise
+            code=status_code(e)
+            if code==429: raise
+            if attempt==2 or (code not in (408,500,502,503,504) and not isinstance(e,(urllib.error.URLError,TimeoutError,ConnectionError,socket.timeout))) or (code is not None and code not in (408,500,502,503,504)): raise
             print('Retry',attempt+1,type(e).__name__,flush=True)
             time.sleep(4*2**attempt+random.random())
 def android_search(term,country):
     # Smaller requests avoid some malformed result cards; local language is preferred.
     lang={'de':'de','fr':'fr','br':'pt','jp':'ja','kr':'ko'}.get(country,'en')
+    global android_blocked_until
+    if time.time()<android_blocked_until: raise RuntimeError('Android cooldown active')
     last=None
     for language,limit in dict.fromkeys([(lang,min(a.limit,30)),('en',min(a.limit,30)),(lang,min(a.limit,10)),('en',min(a.limit,5))]):
         try:
@@ -55,7 +66,13 @@ def android_search(term,country):
             if limit<a.limit:
                 logging.warning('Reduced search coverage country=%s term=%s limit=%d',country,term,limit)
             return valid
-        except (TypeError,ValueError,IndexError,KeyError,AttributeError) as e:
+        except Exception as e:
+            if status_code(e)==429:
+                android_blocked_until=time.time()+900
+                db.execute('CREATE TABLE IF NOT EXISTS cooldowns(platform TEXT PRIMARY KEY,until REAL)')
+                db.execute('INSERT OR REPLACE INTO cooldowns VALUES(?,?)',('android',android_blocked_until)); db.commit()
+                raise
+            if not isinstance(e,(TypeError,ValueError,IndexError,KeyError,AttributeError)): raise
             last=e
             logging.warning('Android parser fallback country=%s term=%s lang=%s limit=%d error=%s',country,term,language,limit,type(e).__name__)
     raise last
@@ -78,6 +95,9 @@ for c in a.countries.split(','):
             mark('ios search',c+':'+term)
         except AlreadyDone: pass
         except Exception as e: err('ios search',c+':'+term,e)
+        if time.time()<android_blocked_until and not done('android search',c+':'+term):
+            failed_tasks+=1
+            continue
         if not done('android search',c+':'+term): time.sleep(3)
         try:
             if done('android search',c+':'+term): raise AlreadyDone()
@@ -106,7 +126,7 @@ def paced(platform,fn,*args,**kwargs):
         with rate_lock: interval[platform]=max(1.5,interval[platform]*0.98)
         return result
     except Exception as e:
-        if isinstance(e,urllib.error.HTTPError) and e.code in (429,503):
+        if status_code(e) in (429,503):
             with rate_lock:
                 interval[platform]=min(30,interval[platform]*2)
                 next_request[platform]=max(next_request[platform],time.monotonic()+interval[platform])
@@ -132,6 +152,10 @@ def fetch_reviews(target):
                 rows.append((platform,i,c,x['reviewId'],x['score'],x.get('content'),source))
     return rows[:a.reviews]
 pending=[t for t in targets if not done('reviews',':'.join(t[:3]))]
+if time.time()<android_blocked_until:
+    deferred=sum(t[0]=='android' for t in pending)
+    failed_tasks+=deferred
+    pending=[t for t in pending if t[0]!='android']
 total=len(pending)
 finished=0
 review_started=time.monotonic()
