@@ -2,6 +2,7 @@ import argparse, sqlite3, json, urllib.request, urllib.parse, time, re, csv, os
 from datetime import datetime, timezone
 from pathlib import Path
 p=argparse.ArgumentParser()
+p.add_argument('--platform',choices=['both','ios','android'],default='both')
 p.add_argument('--countries',default='us,gb')
 p.add_argument('--limit',type=int,default=10)
 p.add_argument('--reviews',type=int,default=20)
@@ -37,7 +38,7 @@ def progress(stage,done,total,context=''):
     db.commit()
 def status_code(e):
     if isinstance(e,urllib.error.HTTPError): return e.code
-    m=re.search(r'Status code (\\d{3})',str(e),re.I)
+    m=re.search(r'Status code (\d{3})',str(e),re.I)
     return int(m.group(1)) if m else None
 db.execute('CREATE TABLE IF NOT EXISTS cooldowns(platform TEXT PRIMARY KEY,until REAL)')
 row=db.execute("SELECT until FROM cooldowns WHERE platform='android'").fetchone()
@@ -88,16 +89,18 @@ for c in a.countries.split(','):
         progress('discovery',ti,len(a.terms.split(',')),c+':'+term)
         if expired(): paused=True; break
         try:
-            if done('ios search',c+':'+term): raise AlreadyDone()
+            if a.platform=='android' or done('ios search',c+':'+term): raise AlreadyDone()
             url='https://itunes.apple.com/search?'+urllib.parse.urlencode(dict(term=term,entity='software',country=c,limit=min(a.limit,200)))
             for x in retry(get,url).get('results',[]):
                 db.execute('INSERT OR REPLACE INTO apps VALUES(?,?,?,?,?,?,?,?,?)',('ios',str(x['trackId']),c,x.get('trackName'),x.get('averageUserRating'),x.get('userRatingCount'),None,x.get('trackViewUrl'),now))
             mark('ios search',c+':'+term)
         except AlreadyDone: pass
         except Exception as e: err('ios search',c+':'+term,e)
+        if a.platform=='ios': continue
         if time.time()<android_blocked_until and not done('android search',c+':'+term):
             failed_tasks+=1
-            continue
+            logging.warning('Android discovery deferred until %s',android_blocked_until)
+            break
         if not done('android search',c+':'+term): time.sleep(3)
         try:
             if done('android search',c+':'+term): raise AlreadyDone()
@@ -110,7 +113,7 @@ for c in a.countries.split(','):
         except Exception as e: err('android search',c+':'+term,e)
         time.sleep(0.5)
     if paused: break
-targets=db.execute('SELECT platform,id,country,source FROM apps').fetchall()
+targets=db.execute('SELECT platform,id,country,source FROM apps WHERE ?=\'both\' OR platform=?',(a.platform,a.platform)).fetchall()
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 import threading
 rate_lock=threading.Lock()
@@ -164,7 +167,7 @@ workers=max(1,min(5,int(os.getenv('REVIEW_WORKERS','3'))))
 with ThreadPoolExecutor(max_workers=workers) as pool:
     active={}
     def submit():
-        if expired(): return
+        if expired() or (a.platform=='android' and time.time()<android_blocked_until): return
         t=next(iterator,None)
         if t is not None: active[pool.submit(fetch_reviews,t)]=t
     for _ in range(workers): submit()
@@ -177,7 +180,11 @@ with ThreadPoolExecutor(max_workers=workers) as pool:
                 rows=future.result()
                 db.executemany('INSERT OR REPLACE INTO reviews VALUES(?,?,?,?,?,?,?)',rows)
                 mark('reviews',ctx)
-            except Exception as e: err('reviews',ctx,e)
+            except Exception as e:
+                err('reviews',ctx,e)
+                if t[0]=='android' and status_code(e)==429:
+                    android_blocked_until=time.time()+900
+                    db.execute('INSERT OR REPLACE INTO cooldowns VALUES(?,?)',('android',android_blocked_until)); db.commit()
             finished+=1
             if finished==1 or finished%10==0:
                 elapsed=max(1,time.monotonic()-review_started)
@@ -199,7 +206,7 @@ for platform in ['ios','android']:
     apps=db.execute('SELECT count(*) FROM apps WHERE platform=?',(platform,)).fetchone()[0]
     reviews=db.execute('SELECT count(*) FROM reviews WHERE platform=?',(platform,)).fetchone()[0]
     summary.append(f'| {platform} | {apps} | {reviews} |')
-    ok=ok and apps>0 and reviews>0
+    if a.platform in ('both',platform): ok=ok and apps>0 and reviews>0
 for table in ['apps','reviews','errors']:
     cur=db.execute('SELECT * FROM '+table)
     with (root/(table+'.csv')).open('w',newline='') as f:
@@ -211,7 +218,10 @@ report='\n'.join(summary)+'\n'
 if os.getenv('GITHUB_STEP_SUMMARY'):
     with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f: f.write(report)
 print(report)
+status='partial' if paused or failed_tasks or not ok else 'complete'
+(root/'status.json').write_text(json.dumps({'status':status,'platform':a.platform,'country':a.countries,'unfinished_attempts':failed_tasks}))
 db.close()
+if status=='partial': raise SystemExit(75)
 if paused: raise SystemExit('Time budget reached; checkpoint saved; rerun failed jobs to resume')
 if failed_tasks: raise SystemExit(f'{failed_tasks} unfinished tasks; rerun to retry')
 if not ok: raise SystemExit('Incomplete collection: at least one store returned no apps or reviews')
