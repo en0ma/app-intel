@@ -11,10 +11,10 @@ jobs:
   research:
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 80
     strategy:
       fail-fast: false
-      max-parallel: 8
+      max-parallel: 4
       matrix:
         country: [us, gb, de, fr, ca, au, in, br, jp, kr, ng, za]
     steps:
@@ -31,6 +31,7 @@ jobs:
           key: checkpoint-v1-${{ matrix.country }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             checkpoint-v1-${{ matrix.country }}-${{ github.run_id }}-
+            checkpoint-v1-${{ matrix.country }}-48543208336-1-final
             checkpoint-v1-${{ matrix.country }}-
       - name: Collect slice 1
         if: ${{ !cancelled() && hashFiles('results/complete.flag') == '' }}
@@ -137,6 +138,51 @@ jobs:
         with:
           path: results/research.sqlite
           key: checkpoint-v1-${{ matrix.country }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-7
+      - name: Collect slice 8
+        if: ${{ !cancelled() && hashFiles('results/complete.flag') == '' }}
+        run: |
+          mkdir -p results
+          if COLLECTION_BUDGET_SECONDS=300 python -u collect.py --countries ${{ matrix.country }} --limit 20 --reviews 50; then
+            touch results/complete.flag
+          else
+            echo "::warning::Slice incomplete; saving checkpoint"
+          fi
+      - name: Save remote checkpoint 8
+        if: ${{ !cancelled() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
+        uses: actions/cache/save@v5
+        with:
+          path: results/research.sqlite
+          key: checkpoint-v1-${{ matrix.country }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-8
+      - name: Collect slice 9
+        if: ${{ !cancelled() && hashFiles('results/complete.flag') == '' }}
+        run: |
+          mkdir -p results
+          if COLLECTION_BUDGET_SECONDS=300 python -u collect.py --countries ${{ matrix.country }} --limit 20 --reviews 50; then
+            touch results/complete.flag
+          else
+            echo "::warning::Slice incomplete; saving checkpoint"
+          fi
+      - name: Save remote checkpoint 9
+        if: ${{ !cancelled() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
+        uses: actions/cache/save@v5
+        with:
+          path: results/research.sqlite
+          key: checkpoint-v1-${{ matrix.country }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-9
+      - name: Collect slice 10
+        if: ${{ !cancelled() && hashFiles('results/complete.flag') == '' }}
+        run: |
+          mkdir -p results
+          if COLLECTION_BUDGET_SECONDS=300 python -u collect.py --countries ${{ matrix.country }} --limit 20 --reviews 50; then
+            touch results/complete.flag
+          else
+            echo "::warning::Slice incomplete; saving checkpoint"
+          fi
+      - name: Save remote checkpoint 10
+        if: ${{ !cancelled() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
+        uses: actions/cache/save@v5
+        with:
+          path: results/research.sqlite
+          key: checkpoint-v1-${{ matrix.country }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-10
       - name: Save final checkpoint
         if: always() && hashFiles('results/research.sqlite') != ''
         uses: actions/cache/save@v5
