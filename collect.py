@@ -31,6 +31,9 @@ def progress(stage,done,total,context=''):
     elapsed=time.monotonic()-started
     counts=[db.execute('SELECT count(*) FROM '+t).fetchone()[0] for t in ('apps','reviews','errors')]
     logging.info('stage=%s progress=%d/%d context=%s apps=%d reviews=%d errors=%d elapsed=%.1fs',stage,done,total,context,*counts,elapsed)
+    if stage=='reviews':
+        remaining=db.execute("SELECT count(*) FROM apps a WHERE NOT EXISTS (SELECT 1 FROM checkpoints k WHERE k.scope=? AND k.stage='reviews' AND k.context=a.platform||':'||a.id||':'||a.country)",(scope,)).fetchone()[0]
+        logging.info('review tasks remaining=%d',remaining)
     db.commit()
 def retry(fn,*args,**kwargs):
     for attempt in range(3):
@@ -39,6 +42,23 @@ def retry(fn,*args,**kwargs):
             if attempt==2 or not isinstance(e,(urllib.error.URLError,TimeoutError,ConnectionError,socket.timeout)) or (isinstance(e,urllib.error.HTTPError) and e.code not in (408,429,500,502,503,504)): raise
             print('Retry',attempt+1,type(e).__name__,flush=True)
             time.sleep(4*2**attempt+random.random())
+def android_search(term,country):
+    # Smaller requests avoid some malformed result cards; local language is preferred.
+    lang={'de':'de','fr':'fr','br':'pt','jp':'ja','kr':'ko'}.get(country,'en')
+    last=None
+    for language,limit in dict.fromkeys([(lang,min(a.limit,30)),('en',min(a.limit,30)),(lang,min(a.limit,10)),('en',min(a.limit,5))]):
+        try:
+            rows=retry(gp.search,term,lang=language,country=country,n_hits=limit)
+            if not isinstance(rows,list): raise ValueError('Unexpected search response')
+            valid=[x for x in rows if isinstance(x,dict) and x.get('appId')]
+            if rows and not valid: raise ValueError('No valid app cards')
+            if limit<a.limit:
+                logging.warning('Reduced search coverage country=%s term=%s limit=%d',country,term,limit)
+            return valid
+        except (TypeError,ValueError,IndexError,KeyError,AttributeError) as e:
+            last=e
+            logging.warning('Android parser fallback country=%s term=%s lang=%s limit=%d error=%s',country,term,language,limit,type(e).__name__)
+    raise last
 def get(url):
     with urllib.request.urlopen(url,timeout=25) as r: return json.load(r)
 def err(stage,ctx,e):
@@ -61,7 +81,7 @@ for c in a.countries.split(','):
         if not done('android search',c+':'+term): time.sleep(3)
         try:
             if done('android search',c+':'+term): raise AlreadyDone()
-            for x in retry(gp.search,term,lang='en',country=c,n_hits=min(a.limit,30)):
+            for x in android_search(term,c):
                 i=x.get('appId')
                 if not i: continue
                 db.execute('INSERT OR REPLACE INTO apps VALUES(?,?,?,?,?,?,?,?,?)',('android',i,c,x.get('title'),x.get('score'),x.get('ratings'),x.get('installs'),'https://play.google.com/store/apps/details?id='+i,now))
@@ -88,7 +108,7 @@ for idx,(platform,i,c,source) in enumerate(targets,1):
                     if 'im:rating' not in x or n>=a.reviews: continue
                     if any(not isinstance(x.get(k),dict) or 'label' not in x[k] for k in ('id','im:rating','content')): continue
                     db.execute('INSERT OR REPLACE INTO reviews VALUES(?,?,?,?,?,?,?)',(platform,i,c,x['id']['label'],int(x['im:rating']['label']),x['content']['label'],url)); n+=1
-                time.sleep(3)
+                time.sleep(1)
         else:
             rows,_=retry(gp.reviews,i,lang='en',country=c,sort=gp.Sort.NEWEST,count=a.reviews)
             for x in rows:
