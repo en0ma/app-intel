@@ -7,7 +7,7 @@ permissions:
   actions: read
 concurrency:
   group: research-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   research_ios:
     if: github.event.pull_request.head.repo.full_name == github.repository
@@ -56,7 +56,7 @@ jobs:
           apps=d.execute('SELECT count(*) FROM apps WHERE country=? AND platform=?',(country,platform)).fetchone()[0]
           reviews=d.execute('SELECT count(*) FROM reviews WHERE country=? AND platform=?',(country,platform)).fetchone()[0]
           pending=d.execute("SELECT count(*) FROM apps a WHERE country=? AND platform=? AND NOT EXISTS (SELECT 1 FROM checkpoints k WHERE k.scope=? AND k.stage='reviews' AND k.context=a.platform||':'||a.id||':'||a.country)",(country,platform,scope)).fetchone()[0]
-          if searches and apps and reviews and not pending:
+          if searches and apps and reviews and not pending and not d.execute("SELECT 1 FROM apps a WHERE country=? AND platform=? AND (SELECT count(*) FROM reviews r WHERE r.platform=a.platform AND r.app_id=a.id AND r.country=a.country)<50 LIMIT 1",(country,platform)).fetchone():
               pathlib.Path('results/complete.flag').touch()
               pathlib.Path('results/status.json').write_text(json.dumps({'status':'complete','country':country,'platform':platform,'reused':True}))
               print('Existing platform checkpoint complete; no store requests needed')
@@ -67,7 +67,7 @@ jobs:
         run: |
           rm -f results/status.json
           set +e
-          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -83,7 +83,7 @@ jobs:
         run: |
           rm -f results/status.json
           set +e
-          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -99,7 +99,7 @@ jobs:
         run: |
           rm -f results/status.json
           set +e
-          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -115,7 +115,7 @@ jobs:
         run: |
           rm -f results/status.json
           set +e
-          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -131,7 +131,7 @@ jobs:
         run: |
           rm -f results/status.json
           set +e
-          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -147,7 +147,7 @@ jobs:
         run: |
           rm -f results/status.json
           set +e
-          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -163,7 +163,7 @@ jobs:
         run: |
           rm -f results/status.json
           set +e
-          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -179,7 +179,7 @@ jobs:
         run: |
           rm -f results/status.json
           set +e
-          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -195,7 +195,7 @@ jobs:
         run: |
           rm -f results/status.json
           set +e
-          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -211,7 +211,7 @@ jobs:
         run: |
           rm -f results/status.json
           set +e
-          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -243,7 +243,7 @@ jobs:
     timeout-minutes: 180
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 4
       matrix:
         country: [us, gb, de, fr, ca, au, in, br, jp, kr, ng, za]
         platform: [android]
@@ -284,7 +284,7 @@ jobs:
           apps=d.execute('SELECT count(*) FROM apps WHERE country=? AND platform=?',(country,platform)).fetchone()[0]
           reviews=d.execute('SELECT count(*) FROM reviews WHERE country=? AND platform=?',(country,platform)).fetchone()[0]
           pending=d.execute("SELECT count(*) FROM apps a WHERE country=? AND platform=? AND NOT EXISTS (SELECT 1 FROM checkpoints k WHERE k.scope=? AND k.stage='reviews' AND k.context=a.platform||':'||a.id||':'||a.country)",(country,platform,scope)).fetchone()[0]
-          if searches and apps and reviews and not pending:
+          if searches and apps and reviews and not pending and not d.execute("SELECT 1 FROM apps a WHERE country=? AND platform=? AND (SELECT count(*) FROM reviews r WHERE r.platform=a.platform AND r.app_id=a.id AND r.country=a.country)<50 LIMIT 1",(country,platform)).fetchone():
               pathlib.Path('results/complete.flag').touch()
               pathlib.Path('results/status.json').write_text(json.dumps({'status':'complete','country':country,'platform':platform,'reused':True}))
               print('Existing platform checkpoint complete; no store requests needed')
@@ -295,7 +295,7 @@ jobs:
         run: |
           rm -f results/status.json
           set +e
-          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -311,7 +311,7 @@ jobs:
         run: |
           rm -f results/status.json
           set +e
-          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -327,7 +327,7 @@ jobs:
         run: |
           rm -f results/status.json
           set +e
-          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -343,7 +343,7 @@ jobs:
         run: |
           rm -f results/status.json
           set +e
-          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -359,7 +359,7 @@ jobs:
         run: |
           rm -f results/status.json
           set +e
-          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -375,7 +375,7 @@ jobs:
         run: |
           rm -f results/status.json
           set +e
-          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -391,7 +391,7 @@ jobs:
         run: |
           rm -f results/status.json
           set +e
-          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -407,7 +407,7 @@ jobs:
         run: |
           rm -f results/status.json
           set +e
-          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -423,7 +423,7 @@ jobs:
         run: |
           rm -f results/status.json
           set +e
-          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -439,7 +439,7 @@ jobs:
         run: |
           rm -f results/status.json
           set +e
-          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
