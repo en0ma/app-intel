@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        country: [de, fr]
+        country: [us, gb, de, fr, ca, au, in, br, jp, kr, ng, za]
         platform: [ios, android]
     steps:
       - uses: actions/checkout@v5
@@ -41,6 +41,25 @@ jobs:
             checkpoint-v4-${{ matrix.country }}-${{ matrix.platform }}-
       - name: Validate baseline
         run: python -c "import sqlite3; d=sqlite3.connect('results/research.sqlite'); assert d.execute('pragma integrity_check').fetchone()[0]=='ok'; assert d.execute('select count(*) from apps').fetchone()[0]>0"
+      - name: Check existing platform coverage
+        run: |
+          python - <<'PY'
+          import sqlite3, json, hashlib, pathlib, re
+          source=pathlib.Path('collect.py').read_text()
+          terms=re.search(r"p.add_argument\('--terms',default='([^']+)'\)",source).group(1)
+          scope=hashlib.sha256(json.dumps([20,50,terms]).encode()).hexdigest()
+          country='${{ matrix.country }}'; platform='${{ matrix.platform }}'
+          d=sqlite3.connect('results/research.sqlite')
+          searches=all(d.execute('SELECT 1 FROM checkpoints WHERE scope=? AND stage=? AND context=?',(scope,platform+' search',country+':'+t)).fetchone() for t in terms.split(','))
+          apps=d.execute('SELECT count(*) FROM apps WHERE country=? AND platform=?',(country,platform)).fetchone()[0]
+          reviews=d.execute('SELECT count(*) FROM reviews WHERE country=? AND platform=?',(country,platform)).fetchone()[0]
+          pending=d.execute("SELECT count(*) FROM apps a WHERE country=? AND platform=? AND NOT EXISTS (SELECT 1 FROM checkpoints k WHERE k.scope=? AND k.stage='reviews' AND k.context=a.platform||':'||a.id||':'||a.country)",(country,platform,scope)).fetchone()[0]
+          if searches and apps and reviews and not pending:
+              pathlib.Path('results/complete.flag').touch()
+              pathlib.Path('results/status.json').write_text(json.dumps({'status':'complete','country':country,'platform':platform,'reused':True}))
+              print('Existing platform checkpoint complete; no store requests needed')
+          else: print(f'Resuming {country}/{platform}: pending reviews={pending}, discovery complete={searches}')
+          PY
       - name: Collect slice 1
         if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
