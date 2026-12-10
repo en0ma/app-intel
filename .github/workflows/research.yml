@@ -25,6 +25,8 @@ jobs:
         with:
           name: app-research-${{ github.run_id }}
           path: |
+            results/reviews.csv
+            results/research.sqlite
             results/apps.csv
             results/themes.csv
             results/errors.csv
