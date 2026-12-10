@@ -10,8 +10,13 @@ for path in paths:
     for table in ('apps','reviews','errors'):
         schema=db.execute("SELECT sql FROM shard.sqlite_master WHERE name=?",(table,)).fetchone()[0]
         db.execute(schema.replace('CREATE TABLE','CREATE TABLE IF NOT EXISTS',1) if 'IF NOT EXISTS' not in schema else schema)
-        db.execute(f'INSERT OR IGNORE INTO {table} SELECT * FROM shard.{table}')
+        if table=='errors':
+            db.execute('INSERT INTO errors SELECT * FROM shard.errors')
+        else:
+            db.execute(f'INSERT OR IGNORE INTO {table} SELECT * FROM shard.{table}')
     db.commit(); db.execute('DETACH DATABASE shard')
+db.execute('CREATE TABLE distinct_errors AS SELECT DISTINCT * FROM errors')
+db.execute('DELETE FROM errors'); db.execute('INSERT INTO errors SELECT * FROM distinct_errors'); db.execute('DROP TABLE distinct_errors')
 db.execute('CREATE INDEX IF NOT EXISTS review_country_key ON reviews(platform,app_id,id,country)')
 db.execute('CREATE TABLE unique_reviews AS SELECT platform,app_id,id,stars,body,source,country FROM reviews r WHERE country=(SELECT min(country) FROM reviews s WHERE s.platform=r.platform AND s.app_id=r.app_id AND s.id=r.id)')
 db.execute('CREATE UNIQUE INDEX unique_review_key ON unique_reviews(platform,app_id,id)')
@@ -41,7 +46,7 @@ for table in ['apps','reviews','errors','unique_apps','unique_reviews','signals'
     cur=db.execute('SELECT * FROM '+table)
     with (out/(table+'.csv')).open('w',newline='') as f:
         w=csv.writer(f); w.writerow([x[0] for x in cur.description]); w.writerows(cur)
-lines=['# App Intel v0.2','Country databases received: '+str(len(paths)),'| Platform | Unique apps | Unique reviews | Negative reviews |','|---|---:|---:|---:|']
+lines=['# App Intel v0.4','Country databases received: '+str(len(paths)),'| Platform | Unique apps | Unique reviews | Negative reviews |','|---|---:|---:|---:|']
 for p in ('ios','android'):
     a=db.execute('SELECT count(*) FROM unique_apps WHERE platform=?',(p,)).fetchone()[0]
     r,n=db.execute('SELECT count(*),coalesce(sum(stars<=3),0) FROM unique_reviews WHERE platform=?',(p,)).fetchone()
@@ -52,6 +57,13 @@ report='\n'.join(lines)+'\n'
 if os.getenv('GITHUB_STEP_SUMMARY'):
     with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:f.write(report)
 print(report)
+countries=db.execute('SELECT count(DISTINCT country) FROM apps').fetchone()[0]
+coverage=db.execute('SELECT country,platform,count(*) FROM apps GROUP BY country,platform').fetchall()
+import json
+statuses=[json.loads(p.read_text()) for p in Path('shards/recovery').rglob('status.json')]
+status='fatal' if countries!=12 or os.getenv('COUNTRY_JOBS_RESULT') not in (None,'success') else ('partial' if len(statuses)!=4 or any(s['status']!='complete' for s in statuses) or len(coverage)!=24 else 'complete')
+(out/'status.json').write_text(json.dumps({'status':status,'countries':countries,'coverage':coverage,'recovery':statuses},indent=2))
+print('Collection status:',status)
 db.close()
-if len(paths)!=12: raise SystemExit('Incomplete country coverage')
-if os.getenv('COUNTRY_JOBS_RESULT') not in (None,'success'): raise SystemExit('Partial research: one or more country jobs incomplete')
+if status=='fatal': raise SystemExit('Fatal collection or missing country coverage')
+if status=='partial': print('::warning::Partial research; usable dataset preserved')
