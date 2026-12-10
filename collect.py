@@ -11,9 +11,21 @@ root=Path('results'); root.mkdir(exist_ok=True)
 db=sqlite3.connect(root/'research.sqlite')
 db.executescript("""CREATE TABLE IF NOT EXISTS apps(platform TEXT,id TEXT,country TEXT,name TEXT,rating REAL,rating_count INTEGER,installs TEXT,source TEXT,observed TEXT,PRIMARY KEY(platform,id,country)); CREATE TABLE IF NOT EXISTS reviews(platform TEXT,app_id TEXT,country TEXT,id TEXT,stars INTEGER,body TEXT,source TEXT,PRIMARY KEY(platform,app_id,country,id)); CREATE TABLE IF NOT EXISTS errors(stage TEXT,context TEXT,message TEXT);""")
 import google_play_scraper as gp
-import random, urllib.error, socket, logging
+import random, urllib.error, socket, logging, hashlib
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
 started=time.monotonic()
+scope=hashlib.sha256(json.dumps([a.limit,a.reviews,a.terms]).encode()).hexdigest()
+db.execute('CREATE TABLE IF NOT EXISTS checkpoints(scope TEXT,stage TEXT,context TEXT,PRIMARY KEY(scope,stage,context))')
+db.commit()
+class AlreadyDone(Exception): pass
+def done(stage,context):
+    return db.execute('SELECT 1 FROM checkpoints WHERE scope=? AND stage=? AND context=?',(scope,stage,context)).fetchone() is not None
+def mark(stage,context):
+    db.execute('INSERT OR IGNORE INTO checkpoints VALUES(?,?,?)',(scope,stage,context)); db.commit()
+def expired():
+    return time.monotonic()-started >= int(os.getenv('COLLECTION_BUDGET_SECONDS','2400'))
+paused=False
+logging.info('resume checkpoints=%d',db.execute('SELECT count(*) FROM checkpoints WHERE scope=?',(scope,)).fetchone()[0])
 def progress(stage,done,total,context=''):
     elapsed=time.monotonic()-started
     counts=[db.execute('SELECT count(*) FROM '+t).fetchone()[0] for t in ('apps','reviews','errors')]
@@ -34,23 +46,31 @@ now=datetime.now(timezone.utc).isoformat()
 for c in a.countries.split(','):
     for ti,term in enumerate(a.terms.split(','),1):
         progress('discovery',ti,len(a.terms.split(',')),c+':'+term)
+        if expired(): paused=True; break
         try:
+            if done('ios search',c+':'+term): raise AlreadyDone()
             url='https://itunes.apple.com/search?'+urllib.parse.urlencode(dict(term=term,entity='software',country=c,limit=min(a.limit,200)))
             for x in retry(get,url).get('results',[]):
                 db.execute('INSERT OR REPLACE INTO apps VALUES(?,?,?,?,?,?,?,?,?)',('ios',str(x['trackId']),c,x.get('trackName'),x.get('averageUserRating'),x.get('userRatingCount'),None,x.get('trackViewUrl'),now))
-            db.commit()
+            mark('ios search',c+':'+term)
+        except AlreadyDone: pass
         except Exception as e: err('ios search',c+':'+term,e)
         time.sleep(3)
         try:
+            if done('android search',c+':'+term): raise AlreadyDone()
             for x in retry(gp.search,term,lang='en',country=c,n_hits=min(a.limit,30)):
                 i=x.get('appId')
                 if not i: continue
                 db.execute('INSERT OR REPLACE INTO apps VALUES(?,?,?,?,?,?,?,?,?)',('android',i,c,x.get('title'),x.get('score'),x.get('ratings'),x.get('installs'),'https://play.google.com/store/apps/details?id='+i,now))
-            db.commit()
+            mark('android search',c+':'+term)
+        except AlreadyDone: pass
         except Exception as e: err('android search',c+':'+term,e)
         time.sleep(2)
+    if paused: break
 targets=db.execute('SELECT platform,id,country,source FROM apps').fetchall()
 for idx,(platform,i,c,source) in enumerate(targets,1):
+    if expired(): paused=True; break
+    if done('reviews',platform+':'+i+':'+c): continue
     if idx==1 or idx%10==0: progress('reviews',idx,len(targets),platform+':'+c)
     try:
         if platform=='ios':
@@ -70,10 +90,10 @@ for idx,(platform,i,c,source) in enumerate(targets,1):
             rows,_=retry(gp.reviews,i,lang='en',country=c,sort=gp.Sort.NEWEST,count=a.reviews)
             for x in rows:
                 db.execute('INSERT OR REPLACE INTO reviews VALUES(?,?,?,?,?,?,?)',(platform,i,c,x['reviewId'],x['score'],x['content'],source))
-        db.commit()
+        mark('reviews',platform+':'+i+':'+c)
     except Exception as e: err('reviews',platform+':'+i+':'+c,e)
     time.sleep(2)
-progress('reviews',len(targets),len(targets))
+progress('checkpoint',db.execute("SELECT count(*) FROM checkpoints WHERE scope=? AND stage='reviews'",(scope,)).fetchone()[0],len(targets))
 patterns={'pricing':r'price|subscription|paywall|expensive','reliability':r'crash|freeze|bug|broken','workflow':r'workflow|too many steps|manual|tedious','organization':r'categor|folder|search|group','scheduling':r'schedule|reminder|shift','feature request':r'\b(wish|please add|would like|should add|missing)\b','support':r'support|contact.*developer'}
 with (root/'themes.csv').open('w',newline='') as f:
     w=csv.writer(f); w.writerow(['theme','matching_low_rating_reviews','distinct_apps'])
@@ -100,4 +120,5 @@ if os.getenv('GITHUB_STEP_SUMMARY'):
     with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f: f.write(report)
 print(report)
 db.close()
+if paused: raise SystemExit('Time budget reached; checkpoint saved; rerun failed jobs to resume')
 if not ok: raise SystemExit('Incomplete collection: at least one store returned no apps or reviews')
