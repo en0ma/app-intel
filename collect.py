@@ -11,12 +11,19 @@ root=Path('results'); root.mkdir(exist_ok=True)
 db=sqlite3.connect(root/'research.sqlite')
 db.executescript("""CREATE TABLE IF NOT EXISTS apps(platform TEXT,id TEXT,country TEXT,name TEXT,rating REAL,rating_count INTEGER,installs TEXT,source TEXT,observed TEXT,PRIMARY KEY(platform,id,country)); CREATE TABLE IF NOT EXISTS reviews(platform TEXT,app_id TEXT,country TEXT,id TEXT,stars INTEGER,body TEXT,source TEXT,PRIMARY KEY(platform,app_id,country,id)); CREATE TABLE IF NOT EXISTS errors(stage TEXT,context TEXT,message TEXT);""")
 import google_play_scraper as gp
-import random
+import random, urllib.error, socket, logging
+logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
+started=time.monotonic()
+def progress(stage,done,total,context=''):
+    elapsed=time.monotonic()-started
+    counts=[db.execute('SELECT count(*) FROM '+t).fetchone()[0] for t in ('apps','reviews','errors')]
+    logging.info('stage=%s progress=%d/%d context=%s apps=%d reviews=%d errors=%d elapsed=%.1fs',stage,done,total,context,*counts,elapsed)
+    db.commit()
 def retry(fn,*args,**kwargs):
     for attempt in range(3):
         try: return fn(*args,**kwargs)
         except Exception as e:
-            if attempt==2: raise
+            if attempt==2 or not isinstance(e,(urllib.error.URLError,TimeoutError,ConnectionError,socket.timeout)) or (isinstance(e,urllib.error.HTTPError) and e.code not in (408,429,500,502,503,504)): raise
             print('Retry',attempt+1,type(e).__name__,flush=True)
             time.sleep(4*2**attempt+random.random())
 def get(url):
@@ -25,7 +32,8 @@ def err(stage,ctx,e):
     db.execute('INSERT INTO errors VALUES(?,?,?)',(stage,ctx,str(e))); db.commit(); print(stage,ctx,e,flush=True)
 now=datetime.now(timezone.utc).isoformat()
 for c in a.countries.split(','):
-    for term in a.terms.split(','):
+    for ti,term in enumerate(a.terms.split(','),1):
+        progress('discovery',ti,len(a.terms.split(',')),c+':'+term)
         try:
             url='https://itunes.apple.com/search?'+urllib.parse.urlencode(dict(term=term,entity='software',country=c,limit=min(a.limit,200)))
             for x in retry(get,url).get('results',[]):
@@ -41,14 +49,21 @@ for c in a.countries.split(','):
             db.commit()
         except Exception as e: err('android search',c+':'+term,e)
         time.sleep(2)
-for platform,i,c,source in db.execute('SELECT platform,id,country,source FROM apps').fetchall():
+targets=db.execute('SELECT platform,id,country,source FROM apps').fetchall()
+for idx,(platform,i,c,source) in enumerate(targets,1):
+    if idx==1 or idx%10==0: progress('reviews',idx,len(targets),platform+':'+c)
     try:
         if platform=='ios':
             n=0
             for page in range(1,min(10,(a.reviews+49)//50)+1):
                 url=f'https://itunes.apple.com/{c}/rss/customerreviews/page={page}/id={i}/sortby=mostrecent/json'
-                for x in retry(get,url).get('feed',{}).get('entry',[]):
+                entries=retry(get,url).get('feed',{}).get('entry',[])
+                if isinstance(entries,dict): entries=[entries]
+                if not isinstance(entries,list): entries=[]
+                for x in entries:
+                    if not isinstance(x,dict): continue
                     if 'im:rating' not in x or n>=a.reviews: continue
+                    if any(not isinstance(x.get(k),dict) or 'label' not in x[k] for k in ('id','im:rating','content')): continue
                     db.execute('INSERT OR REPLACE INTO reviews VALUES(?,?,?,?,?,?,?)',(platform,i,c,x['id']['label'],int(x['im:rating']['label']),x['content']['label'],url)); n+=1
                 time.sleep(3)
         else:
@@ -58,6 +73,7 @@ for platform,i,c,source in db.execute('SELECT platform,id,country,source FROM ap
         db.commit()
     except Exception as e: err('reviews',platform+':'+i+':'+c,e)
     time.sleep(2)
+progress('reviews',len(targets),len(targets))
 patterns={'pricing':r'price|subscription|paywall|expensive','reliability':r'crash|freeze|bug|broken','workflow':r'workflow|too many steps|manual|tedious','organization':r'categor|folder|search|group','scheduling':r'schedule|reminder|shift','feature request':r'\b(wish|please add|would like|should add|missing)\b','support':r'support|contact.*developer'}
 with (root/'themes.csv').open('w',newline='') as f:
     w=csv.writer(f); w.writerow(['theme','matching_low_rating_reviews','distinct_apps'])
