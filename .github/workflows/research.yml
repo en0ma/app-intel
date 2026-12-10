@@ -23,7 +23,8 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install -r requirements.txt
-      - run: python -m py_compile collect.py merge.py
+      - run: python -m py_compile collect.py merge.py test_resume.py
+      - run: python test_resume.py
       - uses: actions/cache/restore@v5
         with:
           path: results/research.sqlite
