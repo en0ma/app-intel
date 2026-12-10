@@ -144,7 +144,7 @@ jobs:
           key: checkpoint-v1-${{ matrix.country }}-${{ github.run_id }}-${{ github.run_attempt }}-final
       - name: Verify collection complete
         run: test -f results/complete.flag
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           overwrite: true
@@ -161,14 +161,14 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           pattern: country-*
           path: shards
       - run: python -u merge.py
         env:
           COUNTRY_JOBS_RESULT: ${{ needs.research.result }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           overwrite: true
