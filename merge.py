@@ -12,9 +12,10 @@ for path in paths:
         db.execute(schema.replace('CREATE TABLE','CREATE TABLE IF NOT EXISTS',1) if 'IF NOT EXISTS' not in schema else schema)
         db.execute(f'INSERT OR IGNORE INTO {table} SELECT * FROM shard.{table}')
     db.commit(); db.execute('DETACH DATABASE shard')
+db.execute('CREATE INDEX IF NOT EXISTS review_country_key ON reviews(platform,app_id,id,country)')
 db.execute('CREATE TABLE unique_reviews AS SELECT platform,app_id,id,stars,body,source,country FROM reviews r WHERE country=(SELECT min(country) FROM reviews s WHERE s.platform=r.platform AND s.app_id=r.app_id AND s.id=r.id)')
 db.execute('CREATE UNIQUE INDEX unique_review_key ON unique_reviews(platform,app_id,id)')
-db.execute('CREATE INDEX review_country_key ON reviews(platform,app_id,id,country)')
+
 db.execute('CREATE TABLE unique_apps AS SELECT * FROM apps a WHERE country=(SELECT min(country) FROM apps b WHERE b.platform=a.platform AND b.id=a.id)')
 patterns={
 'feature_request':r'\b(i wish|please add|would like|should add|need a way|missing feature|feature request|why can.t|it would be nice)\b',
@@ -53,3 +54,4 @@ if os.getenv('GITHUB_STEP_SUMMARY'):
 print(report)
 db.close()
 if len(paths)!=12: raise SystemExit('Incomplete country coverage')
+if os.getenv('COUNTRY_JOBS_RESULT') not in (None,'success'): raise SystemExit('Partial research: one or more country jobs incomplete')
