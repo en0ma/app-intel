@@ -5,12 +5,20 @@ p=argparse.ArgumentParser()
 p.add_argument('--countries',default='us,gb')
 p.add_argument('--limit',type=int,default=10)
 p.add_argument('--reviews',type=int,default=20)
-p.add_argument('--terms',default='productivity,utilities,finance,health,education,lifestyle,travel,shopping,food,home,caregiving,games,social,music,weather')
+p.add_argument('--terms',default='productivity,utilities,finance,health,education,lifestyle,travel,shopping,food,home,caregiving,games,social,music,weather,calendar,reminders,notes,habit tracker,budget,expense tracker,refund tracker,subscriptions,receipt scanner,inventory,home maintenance,meal planner,grocery list,food expiry,fitness,sleep,meditation,medication reminder,pet care,parenting,childcare,elder care,shift work,time tracker,document scanner,screenshot organizer,photo organizer,language learning,transport,parking,car maintenance,energy bills,accessibility,personal safety,event planning')
 a=p.parse_args()
 root=Path('results'); root.mkdir(exist_ok=True)
 db=sqlite3.connect(root/'research.sqlite')
 db.executescript("""CREATE TABLE IF NOT EXISTS apps(platform TEXT,id TEXT,country TEXT,name TEXT,rating REAL,rating_count INTEGER,installs TEXT,source TEXT,observed TEXT,PRIMARY KEY(platform,id,country)); CREATE TABLE IF NOT EXISTS reviews(platform TEXT,app_id TEXT,country TEXT,id TEXT,stars INTEGER,body TEXT,source TEXT,PRIMARY KEY(platform,app_id,country,id)); CREATE TABLE IF NOT EXISTS errors(stage TEXT,context TEXT,message TEXT);""")
 import google_play_scraper as gp
+import random
+def retry(fn,*args,**kwargs):
+    for attempt in range(3):
+        try: return fn(*args,**kwargs)
+        except Exception as e:
+            if attempt==2: raise
+            print('Retry',attempt+1,type(e).__name__,flush=True)
+            time.sleep(4*2**attempt+random.random())
 def get(url):
     with urllib.request.urlopen(url,timeout=25) as r: return json.load(r)
 def err(stage,ctx,e):
@@ -20,14 +28,15 @@ for c in a.countries.split(','):
     for term in a.terms.split(','):
         try:
             url='https://itunes.apple.com/search?'+urllib.parse.urlencode(dict(term=term,entity='software',country=c,limit=min(a.limit,200)))
-            for x in get(url).get('results',[]):
+            for x in retry(get,url).get('results',[]):
                 db.execute('INSERT OR REPLACE INTO apps VALUES(?,?,?,?,?,?,?,?,?)',('ios',str(x['trackId']),c,x.get('trackName'),x.get('averageUserRating'),x.get('userRatingCount'),None,x.get('trackViewUrl'),now))
             db.commit()
         except Exception as e: err('ios search',c+':'+term,e)
         time.sleep(3)
         try:
-            for x in gp.search(term,lang='en',country=c,n_hits=min(a.limit,30)):
-                i=x['appId']
+            for x in retry(gp.search,term,lang='en',country=c,n_hits=min(a.limit,30)):
+                i=x.get('appId')
+                if not i: continue
                 db.execute('INSERT OR REPLACE INTO apps VALUES(?,?,?,?,?,?,?,?,?)',('android',i,c,x.get('title'),x.get('score'),x.get('ratings'),x.get('installs'),'https://play.google.com/store/apps/details?id='+i,now))
             db.commit()
         except Exception as e: err('android search',c+':'+term,e)
@@ -38,12 +47,12 @@ for platform,i,c,source in db.execute('SELECT platform,id,country,source FROM ap
             n=0
             for page in range(1,min(10,(a.reviews+49)//50)+1):
                 url=f'https://itunes.apple.com/{c}/rss/customerreviews/page={page}/id={i}/sortby=mostrecent/json'
-                for x in get(url).get('feed',{}).get('entry',[]):
+                for x in retry(get,url).get('feed',{}).get('entry',[]):
                     if 'im:rating' not in x or n>=a.reviews: continue
                     db.execute('INSERT OR REPLACE INTO reviews VALUES(?,?,?,?,?,?,?)',(platform,i,c,x['id']['label'],int(x['im:rating']['label']),x['content']['label'],url)); n+=1
                 time.sleep(3)
         else:
-            rows,_=gp.reviews(i,lang='en',country=c,sort=gp.Sort.NEWEST,count=a.reviews)
+            rows,_=retry(gp.reviews,i,lang='en',country=c,sort=gp.Sort.NEWEST,count=a.reviews)
             for x in rows:
                 db.execute('INSERT OR REPLACE INTO reviews VALUES(?,?,?,?,?,?,?)',(platform,i,c,x['reviewId'],x['score'],x['content'],source))
         db.commit()
