@@ -12,10 +12,10 @@ jobs:
   research:
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 80
+    timeout-minutes: 180
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 1
       matrix:
         country: [us, gb, de, fr, ca, au, in, br, jp, kr, ng, za]
         platform: [ios, android]
@@ -30,15 +30,16 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           github-token: ${{ github.token }}
-          run-id: 48556635985
-          name: country-${{ matrix.country }}
+          run-id: 48569276567
+          name: recovery-${{ matrix.country }}-${{ matrix.platform }}
           path: results
+      - run: rm -f results/complete.flag results/status.json
       - uses: actions/cache/restore@v5
         with:
           path: results/research.sqlite
-          key: checkpoint-v4-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            checkpoint-v4-${{ matrix.country }}-${{ matrix.platform }}-
+            checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-
       - name: Validate baseline
         run: python -c "import sqlite3; d=sqlite3.connect('results/research.sqlite'); assert d.execute('pragma integrity_check').fetchone()[0]=='ok'; assert d.execute('select count(*) from apps').fetchone()[0]>0"
       - name: Check existing platform coverage
@@ -65,7 +66,7 @@ jobs:
         run: |
           rm -f results/status.json
           set +e
-          COLLECTION_BUDGET_SECONDS=300 REVIEW_WORKERS=1 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -75,13 +76,13 @@ jobs:
         if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v4-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-1
+          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-1
       - name: Collect slice 2
         if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
           rm -f results/status.json
           set +e
-          COLLECTION_BUDGET_SECONDS=300 REVIEW_WORKERS=1 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -91,13 +92,13 @@ jobs:
         if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v4-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-2
+          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-2
       - name: Collect slice 3
         if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
           rm -f results/status.json
           set +e
-          COLLECTION_BUDGET_SECONDS=300 REVIEW_WORKERS=1 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -107,13 +108,13 @@ jobs:
         if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v4-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-3
+          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-3
       - name: Collect slice 4
         if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
           rm -f results/status.json
           set +e
-          COLLECTION_BUDGET_SECONDS=300 REVIEW_WORKERS=1 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -123,13 +124,13 @@ jobs:
         if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v4-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-4
+          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-4
       - name: Collect slice 5
         if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
           rm -f results/status.json
           set +e
-          COLLECTION_BUDGET_SECONDS=300 REVIEW_WORKERS=1 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -139,13 +140,13 @@ jobs:
         if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v4-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-5
+          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-5
       - name: Collect slice 6
         if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
           rm -f results/status.json
           set +e
-          COLLECTION_BUDGET_SECONDS=300 REVIEW_WORKERS=1 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -155,13 +156,13 @@ jobs:
         if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v4-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-6
+          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-6
       - name: Collect slice 7
         if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
           rm -f results/status.json
           set +e
-          COLLECTION_BUDGET_SECONDS=300 REVIEW_WORKERS=1 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -171,13 +172,13 @@ jobs:
         if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v4-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-7
+          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-7
       - name: Collect slice 8
         if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
           rm -f results/status.json
           set +e
-          COLLECTION_BUDGET_SECONDS=300 REVIEW_WORKERS=1 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -187,13 +188,13 @@ jobs:
         if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v4-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-8
+          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-8
       - name: Collect slice 9
         if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
           rm -f results/status.json
           set +e
-          COLLECTION_BUDGET_SECONDS=300 REVIEW_WORKERS=1 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -203,13 +204,13 @@ jobs:
         if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v4-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-9
+          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-9
       - name: Collect slice 10
         if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
           rm -f results/status.json
           set +e
-          COLLECTION_BUDGET_SECONDS=300 REVIEW_WORKERS=1 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -219,7 +220,13 @@ jobs:
         if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
         with:
           path: results/research.sqlite
-          key: checkpoint-v4-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-10
+          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-10
+      - name: Save final checkpoint
+        if: always() && hashFiles('results/research.sqlite') != ''
+        uses: actions/cache/save@v5
+        with:
+          path: results/research.sqlite
+          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-final
       - name: Report coverage
         run: |
           if [ ! -f results/complete.flag ]; then echo "::warning::Partial platform coverage"; fi
