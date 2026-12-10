@@ -9,16 +9,16 @@ concurrency:
   group: research-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 jobs:
-  research:
+  research_ios:
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 6
       matrix:
         country: [us, gb, de, fr, ca, au, in, br, jp, kr, ng, za]
-        platform: [ios, android]
+        platform: [ios]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -27,6 +27,235 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python -m py_compile collect.py merge.py test_resume.py
       - run: python test_resume.py
+      - run: python test_safe_records.py
+      - uses: actions/download-artifact@v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48569276567
+          name: recovery-${{ matrix.country }}-${{ matrix.platform }}
+          path: results
+      - run: rm -f results/complete.flag results/status.json
+      - uses: actions/cache/restore@v5
+        with:
+          path: results/research.sqlite
+          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-
+      - name: Validate baseline
+        run: python -c "import sqlite3; d=sqlite3.connect('results/research.sqlite'); assert d.execute('pragma integrity_check').fetchone()[0]=='ok'; assert d.execute('select count(*) from apps').fetchone()[0]>0"
+      - name: Check existing platform coverage
+        run: |
+          python - <<'PY'
+          import sqlite3, json, hashlib, pathlib, re
+          source=pathlib.Path('collect.py').read_text()
+          terms=re.search(r"p.add_argument\('--terms',default='([^']+)'\)",source).group(1)
+          scope=hashlib.sha256(json.dumps([20,50,terms]).encode()).hexdigest()
+          country='${{ matrix.country }}'; platform='${{ matrix.platform }}'
+          d=sqlite3.connect('results/research.sqlite')
+          searches=all(d.execute('SELECT 1 FROM checkpoints WHERE scope=? AND stage=? AND context=?',(scope,platform+' search',country+':'+t)).fetchone() for t in terms.split(','))
+          apps=d.execute('SELECT count(*) FROM apps WHERE country=? AND platform=?',(country,platform)).fetchone()[0]
+          reviews=d.execute('SELECT count(*) FROM reviews WHERE country=? AND platform=?',(country,platform)).fetchone()[0]
+          pending=d.execute("SELECT count(*) FROM apps a WHERE country=? AND platform=? AND NOT EXISTS (SELECT 1 FROM checkpoints k WHERE k.scope=? AND k.stage='reviews' AND k.context=a.platform||':'||a.id||':'||a.country)",(country,platform,scope)).fetchone()[0]
+          if searches and apps and reviews and not pending:
+              pathlib.Path('results/complete.flag').touch()
+              pathlib.Path('results/status.json').write_text(json.dumps({'status':'complete','country':country,'platform':platform,'reused':True}))
+              print('Existing platform checkpoint complete; no store requests needed')
+          else: print(f'Resuming {country}/{platform}: pending reviews={pending}, discovery complete={searches}')
+          PY
+      - name: Collect slice 1
+        if: ${{ success() && hashFiles('results/complete.flag') == '' }}
+        run: |
+          rm -f results/status.json
+          set +e
+          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          rc=$?
+          set -e
+          if [ "$rc" = 0 ]; then touch results/complete.flag
+          elif [ "$rc" = 75 ]; then echo "::warning::Partial collection; checkpoint retained"
+          else echo "::error::Fatal collector failure ($rc)"; exit "$rc"; fi
+      - uses: actions/cache/save@v5
+        if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
+        with:
+          path: results/research.sqlite
+          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-1
+      - name: Collect slice 2
+        if: ${{ success() && hashFiles('results/complete.flag') == '' }}
+        run: |
+          rm -f results/status.json
+          set +e
+          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          rc=$?
+          set -e
+          if [ "$rc" = 0 ]; then touch results/complete.flag
+          elif [ "$rc" = 75 ]; then echo "::warning::Partial collection; checkpoint retained"
+          else echo "::error::Fatal collector failure ($rc)"; exit "$rc"; fi
+      - uses: actions/cache/save@v5
+        if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
+        with:
+          path: results/research.sqlite
+          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-2
+      - name: Collect slice 3
+        if: ${{ success() && hashFiles('results/complete.flag') == '' }}
+        run: |
+          rm -f results/status.json
+          set +e
+          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          rc=$?
+          set -e
+          if [ "$rc" = 0 ]; then touch results/complete.flag
+          elif [ "$rc" = 75 ]; then echo "::warning::Partial collection; checkpoint retained"
+          else echo "::error::Fatal collector failure ($rc)"; exit "$rc"; fi
+      - uses: actions/cache/save@v5
+        if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
+        with:
+          path: results/research.sqlite
+          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-3
+      - name: Collect slice 4
+        if: ${{ success() && hashFiles('results/complete.flag') == '' }}
+        run: |
+          rm -f results/status.json
+          set +e
+          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          rc=$?
+          set -e
+          if [ "$rc" = 0 ]; then touch results/complete.flag
+          elif [ "$rc" = 75 ]; then echo "::warning::Partial collection; checkpoint retained"
+          else echo "::error::Fatal collector failure ($rc)"; exit "$rc"; fi
+      - uses: actions/cache/save@v5
+        if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
+        with:
+          path: results/research.sqlite
+          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-4
+      - name: Collect slice 5
+        if: ${{ success() && hashFiles('results/complete.flag') == '' }}
+        run: |
+          rm -f results/status.json
+          set +e
+          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          rc=$?
+          set -e
+          if [ "$rc" = 0 ]; then touch results/complete.flag
+          elif [ "$rc" = 75 ]; then echo "::warning::Partial collection; checkpoint retained"
+          else echo "::error::Fatal collector failure ($rc)"; exit "$rc"; fi
+      - uses: actions/cache/save@v5
+        if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
+        with:
+          path: results/research.sqlite
+          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-5
+      - name: Collect slice 6
+        if: ${{ success() && hashFiles('results/complete.flag') == '' }}
+        run: |
+          rm -f results/status.json
+          set +e
+          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          rc=$?
+          set -e
+          if [ "$rc" = 0 ]; then touch results/complete.flag
+          elif [ "$rc" = 75 ]; then echo "::warning::Partial collection; checkpoint retained"
+          else echo "::error::Fatal collector failure ($rc)"; exit "$rc"; fi
+      - uses: actions/cache/save@v5
+        if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
+        with:
+          path: results/research.sqlite
+          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-6
+      - name: Collect slice 7
+        if: ${{ success() && hashFiles('results/complete.flag') == '' }}
+        run: |
+          rm -f results/status.json
+          set +e
+          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          rc=$?
+          set -e
+          if [ "$rc" = 0 ]; then touch results/complete.flag
+          elif [ "$rc" = 75 ]; then echo "::warning::Partial collection; checkpoint retained"
+          else echo "::error::Fatal collector failure ($rc)"; exit "$rc"; fi
+      - uses: actions/cache/save@v5
+        if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
+        with:
+          path: results/research.sqlite
+          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-7
+      - name: Collect slice 8
+        if: ${{ success() && hashFiles('results/complete.flag') == '' }}
+        run: |
+          rm -f results/status.json
+          set +e
+          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          rc=$?
+          set -e
+          if [ "$rc" = 0 ]; then touch results/complete.flag
+          elif [ "$rc" = 75 ]; then echo "::warning::Partial collection; checkpoint retained"
+          else echo "::error::Fatal collector failure ($rc)"; exit "$rc"; fi
+      - uses: actions/cache/save@v5
+        if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
+        with:
+          path: results/research.sqlite
+          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-8
+      - name: Collect slice 9
+        if: ${{ success() && hashFiles('results/complete.flag') == '' }}
+        run: |
+          rm -f results/status.json
+          set +e
+          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          rc=$?
+          set -e
+          if [ "$rc" = 0 ]; then touch results/complete.flag
+          elif [ "$rc" = 75 ]; then echo "::warning::Partial collection; checkpoint retained"
+          else echo "::error::Fatal collector failure ($rc)"; exit "$rc"; fi
+      - uses: actions/cache/save@v5
+        if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
+        with:
+          path: results/research.sqlite
+          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-9
+      - name: Collect slice 10
+        if: ${{ success() && hashFiles('results/complete.flag') == '' }}
+        run: |
+          rm -f results/status.json
+          set +e
+          COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          rc=$?
+          set -e
+          if [ "$rc" = 0 ]; then touch results/complete.flag
+          elif [ "$rc" = 75 ]; then echo "::warning::Partial collection; checkpoint retained"
+          else echo "::error::Fatal collector failure ($rc)"; exit "$rc"; fi
+      - uses: actions/cache/save@v5
+        if: ${{ always() && hashFiles('results/research.sqlite') != '' && hashFiles('results/complete.flag') == '' }}
+        with:
+          path: results/research.sqlite
+          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-10
+      - name: Save final checkpoint
+        if: always() && hashFiles('results/research.sqlite') != ''
+        uses: actions/cache/save@v5
+        with:
+          path: results/research.sqlite
+          key: checkpoint-v5-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-final
+      - name: Report coverage
+        run: |
+          if [ ! -f results/complete.flag ]; then echo "::warning::Partial platform coverage"; fi
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: recovery-${{ matrix.country }}-${{ matrix.platform }}
+          path: results/
+          retention-days: 14
+  research_android:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        country: [us, gb, de, fr, ca, au, in, br, jp, kr, ng, za]
+        platform: [android]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - run: python -m py_compile collect.py merge.py test_resume.py
+      - run: python test_resume.py
+      - run: python test_safe_records.py
       - uses: actions/download-artifact@v7
         with:
           github-token: ${{ github.token }}
@@ -238,7 +467,7 @@ jobs:
           retention-days: 14
   merge:
     if: always() && !cancelled() && github.event.pull_request.head.repo.full_name == github.repository
-    needs: research
+    needs: [research_ios, research_android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -257,7 +486,7 @@ jobs:
           path: shards/recovery
       - run: python -u merge.py
         env:
-          COUNTRY_JOBS_RESULT: ${{ needs.research.result }}
+          COUNTRY_JOBS_RESULT: ${{ (needs.research_ios.result == 'success' && needs.research_android.result == 'success' && 'success' || 'failure') }}
       - uses: actions/upload-artifact@v6
         if: always()
         with:
