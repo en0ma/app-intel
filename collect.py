@@ -25,6 +25,7 @@ def mark(stage,context):
 def expired():
     return time.monotonic()-started >= int(os.getenv('COLLECTION_BUDGET_SECONDS','2400'))
 paused=False
+failed_tasks=0
 logging.info('resume checkpoints=%d',db.execute('SELECT count(*) FROM checkpoints WHERE scope=?',(scope,)).fetchone()[0])
 def progress(stage,done,total,context=''):
     elapsed=time.monotonic()-started
@@ -41,6 +42,8 @@ def retry(fn,*args,**kwargs):
 def get(url):
     with urllib.request.urlopen(url,timeout=25) as r: return json.load(r)
 def err(stage,ctx,e):
+    global failed_tasks
+    failed_tasks+=1
     db.execute('INSERT INTO errors VALUES(?,?,?)',(stage,ctx,str(e))); db.commit(); print(stage,ctx,e,flush=True)
 now=datetime.now(timezone.utc).isoformat()
 for c in a.countries.split(','):
@@ -55,7 +58,7 @@ for c in a.countries.split(','):
             mark('ios search',c+':'+term)
         except AlreadyDone: pass
         except Exception as e: err('ios search',c+':'+term,e)
-        time.sleep(3)
+        if not done('android search',c+':'+term): time.sleep(3)
         try:
             if done('android search',c+':'+term): raise AlreadyDone()
             for x in retry(gp.search,term,lang='en',country=c,n_hits=min(a.limit,30)):
@@ -65,7 +68,7 @@ for c in a.countries.split(','):
             mark('android search',c+':'+term)
         except AlreadyDone: pass
         except Exception as e: err('android search',c+':'+term,e)
-        time.sleep(2)
+        time.sleep(0.5)
     if paused: break
 targets=db.execute('SELECT platform,id,country,source FROM apps').fetchall()
 for idx,(platform,i,c,source) in enumerate(targets,1):
@@ -121,4 +124,5 @@ if os.getenv('GITHUB_STEP_SUMMARY'):
 print(report)
 db.close()
 if paused: raise SystemExit('Time budget reached; checkpoint saved; rerun failed jobs to resume')
+if failed_tasks: raise SystemExit(f'{failed_tasks} unfinished tasks; rerun to retry')
 if not ok: raise SystemExit('Incomplete collection: at least one store returned no apps or reviews')
