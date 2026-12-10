@@ -68,7 +68,7 @@ for table in ['apps','reviews','errors']:
     with (root/(table+'.csv')).open('w',newline='') as f:
         w=csv.writer(f); w.writerow([x[0] for x in cur.description]); w.writerows(cur)
 summary.append('Collection errors: '+str(db.execute('SELECT count(*) FROM errors').fetchone()[0]))
-summary.append('Raw reviews and SQLite remain on the runner; public artifacts contain only app metadata, error logs and aggregate themes.')
+summary.append('Raw review text and SQLite are included in downloadable public-repository workflow artifacts; reviewer names are not collected.')
 report='\n'.join(summary)+'\n'
 (root/'summary.md').write_text(report)
 if os.getenv('GITHUB_STEP_SUMMARY'):
