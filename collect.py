@@ -91,31 +91,76 @@ for c in a.countries.split(','):
         time.sleep(0.5)
     if paused: break
 targets=db.execute('SELECT platform,id,country,source FROM apps').fetchall()
-for idx,(platform,i,c,source) in enumerate(targets,1):
-    if expired(): paused=True; break
-    if done('reviews',platform+':'+i+':'+c): continue
-    if idx==1 or idx%10==0: progress('reviews',idx,len(targets),platform+':'+c)
+from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
+import threading
+rate_lock=threading.Lock()
+next_request={'ios':0.0,'android':0.0}
+interval={'ios':1.5,'android':1.5}
+def paced(platform,fn,*args,**kwargs):
+    with rate_lock:
+        delay=max(0,next_request[platform]-time.monotonic())
+        next_request[platform]=max(time.monotonic(),next_request[platform])+interval[platform]
+    time.sleep(delay)
     try:
-        if platform=='ios':
-            n=0
-            for page in range(1,min(10,(a.reviews+49)//50)+1):
-                url=f'https://itunes.apple.com/{c}/rss/customerreviews/page={page}/id={i}/sortby=mostrecent/json'
-                entries=retry(get,url).get('feed',{}).get('entry',[])
-                if isinstance(entries,dict): entries=[entries]
-                if not isinstance(entries,list): entries=[]
-                for x in entries:
-                    if not isinstance(x,dict): continue
-                    if 'im:rating' not in x or n>=a.reviews: continue
-                    if any(not isinstance(x.get(k),dict) or 'label' not in x[k] for k in ('id','im:rating','content')): continue
-                    db.execute('INSERT OR REPLACE INTO reviews VALUES(?,?,?,?,?,?,?)',(platform,i,c,x['id']['label'],int(x['im:rating']['label']),x['content']['label'],url)); n+=1
-                time.sleep(1)
-        else:
-            rows,_=retry(gp.reviews,i,lang='en',country=c,sort=gp.Sort.NEWEST,count=a.reviews)
-            for x in rows:
-                db.execute('INSERT OR REPLACE INTO reviews VALUES(?,?,?,?,?,?,?)',(platform,i,c,x['reviewId'],x['score'],x['content'],source))
-        mark('reviews',platform+':'+i+':'+c)
-    except Exception as e: err('reviews',platform+':'+i+':'+c,e)
-    time.sleep(2)
+        result=retry(fn,*args,**kwargs)
+        with rate_lock: interval[platform]=max(1.5,interval[platform]*0.98)
+        return result
+    except Exception as e:
+        if isinstance(e,urllib.error.HTTPError) and e.code in (429,503):
+            with rate_lock:
+                interval[platform]=min(30,interval[platform]*2)
+                next_request[platform]=max(next_request[platform],time.monotonic()+interval[platform])
+            logging.warning('Rate backoff platform=%s interval=%.1f',platform,interval[platform])
+        raise
+def fetch_reviews(target):
+    platform,i,c,source=target
+    rows=[]
+    if platform=='ios':
+        for page in range(1,min(10,(a.reviews+49)//50)+1):
+            url=f'https://itunes.apple.com/{c}/rss/customerreviews/page={page}/id={i}/sortby=mostrecent/json'
+            entries=paced(platform,get,url).get('feed',{}).get('entry',[])
+            if isinstance(entries,dict): entries=[entries]
+            if not isinstance(entries,list): raise ValueError('Unexpected Apple entries')
+            for x in entries:
+                if not isinstance(x,dict) or 'im:rating' not in x: continue
+                if any(not isinstance(x.get(k),dict) or 'label' not in x[k] for k in ('id','im:rating','content')): continue
+                rows.append((platform,i,c,x['id']['label'],int(x['im:rating']['label']),x['content']['label'],url))
+    else:
+        data,_=paced(platform,gp.reviews,i,lang='en',country=c,sort=gp.Sort.NEWEST,count=a.reviews)
+        for x in data:
+            if isinstance(x,dict) and x.get('reviewId') and x.get('score') is not None:
+                rows.append((platform,i,c,x['reviewId'],x['score'],x.get('content'),source))
+    return rows[:a.reviews]
+pending=[t for t in targets if not done('reviews',':'.join(t[:3]))]
+total=len(pending)
+finished=0
+review_started=time.monotonic()
+iterator=iter(pending)
+workers=max(1,min(5,int(os.getenv('REVIEW_WORKERS','3'))))
+with ThreadPoolExecutor(max_workers=workers) as pool:
+    active={}
+    def submit():
+        if expired(): return
+        t=next(iterator,None)
+        if t is not None: active[pool.submit(fetch_reviews,t)]=t
+    for _ in range(workers): submit()
+    while active:
+        ready,_=wait(active,return_when=FIRST_COMPLETED)
+        for future in ready:
+            t=active.pop(future)
+            ctx=':'.join(t[:3])
+            try:
+                rows=future.result()
+                db.executemany('INSERT OR REPLACE INTO reviews VALUES(?,?,?,?,?,?,?)',rows)
+                mark('reviews',ctx)
+            except Exception as e: err('reviews',ctx,e)
+            finished+=1
+            if finished==1 or finished%10==0:
+                elapsed=max(1,time.monotonic()-review_started)
+                logging.info('review attempts=%d/%d throughput=%.2f apps/min estimated_remaining_seconds=%.0f',finished,total,finished*60/elapsed,(total-finished)*elapsed/finished)
+                progress('reviews',len(targets)-total+finished,len(targets),t[2])
+            submit()
+if finished<total: paused=True
 progress('checkpoint',db.execute("SELECT count(*) FROM checkpoints WHERE scope=? AND stage='reviews'",(scope,)).fetchone()[0],len(targets))
 patterns={'pricing':r'price|subscription|paywall|expensive','reliability':r'crash|freeze|bug|broken','workflow':r'workflow|too many steps|manual|tedious','organization':r'categor|folder|search|group','scheduling':r'schedule|reminder|shift','feature request':r'\b(wish|please add|would like|should add|missing)\b','support':r'support|contact.*developer'}
 with (root/'themes.csv').open('w',newline='') as f:
