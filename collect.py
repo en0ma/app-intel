@@ -12,6 +12,8 @@ root=Path('results'); root.mkdir(exist_ok=True)
 db=sqlite3.connect(root/'research.sqlite')
 db.executescript("""CREATE TABLE IF NOT EXISTS apps(platform TEXT,id TEXT,country TEXT,name TEXT,rating REAL,rating_count INTEGER,installs TEXT,source TEXT,observed TEXT,PRIMARY KEY(platform,id,country)); CREATE TABLE IF NOT EXISTS reviews(platform TEXT,app_id TEXT,country TEXT,id TEXT,stars INTEGER,body TEXT,source TEXT,PRIMARY KEY(platform,app_id,country,id)); CREATE TABLE IF NOT EXISTS errors(stage TEXT,context TEXT,message TEXT);""")
 import google_play_scraper as gp
+from safe_records import normalize_apps, normalize_reviews, install_safe_parser
+install_safe_parser()
 import random, urllib.error, socket, logging, hashlib
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
 started=time.monotonic()
@@ -66,7 +68,9 @@ def wait_android():
     delay=android_blocked_until-time.time()
     if delay<=0: return
     remaining=int(os.getenv('COLLECTION_BUDGET_SECONDS','2400'))-(time.monotonic()-started)
-    if delay+30>=remaining: raise DeferredRateLimit('Cooldown exceeds remaining slice budget')
+    if delay+30>=remaining:
+        time.sleep(max(0,remaining-5))
+        raise DeferredRateLimit('Cooldown exceeds remaining slice budget')
     logging.info('Waiting %.0f seconds for persisted Android cooldown',delay)
     time.sleep(delay)
 
@@ -89,7 +93,7 @@ def android_search(term,country):
         try:
             rows=retry(gp.search,term,lang=language,country=country,n_hits=limit)
             if not isinstance(rows,list): raise ValueError('Unexpected search response')
-            valid=[x for x in rows if isinstance(x,dict) and x.get('appId')]
+            valid=normalize_apps(rows)
             if rows and not valid: raise ValueError('No valid app cards')
             if limit<a.limit:
                 logging.warning('Reduced search coverage country=%s term=%s limit=%d',country,term,limit)
@@ -168,24 +172,28 @@ def fetch_reviews(target):
     if platform=='ios':
         for page in range(1,min(10,(a.reviews+49)//50)+1):
             url=f'https://itunes.apple.com/{c}/rss/customerreviews/page={page}/id={i}/sortby=mostrecent/json'
-            entries=paced(platform,get,url).get('feed',{}).get('entry',[])
+            payload=paced(platform,get,url)
+            if not isinstance(payload,dict) or not isinstance(payload.get('feed'),dict): raise ValueError('Invalid Apple feed envelope')
+            entries=payload['feed'].get('entry',[])
             if isinstance(entries,dict): entries=[entries]
             if not isinstance(entries,list): raise ValueError('Unexpected Apple entries')
             for x in entries:
                 if not isinstance(x,dict) or 'im:rating' not in x: continue
                 if any(not isinstance(x.get(k),dict) or 'label' not in x[k] for k in ('id','im:rating','content')): continue
-                rows.append((platform,i,c,x['id']['label'],int(x['im:rating']['label']),x['content']['label'],url))
+                try: stars=int(x['im:rating']['label'])
+                except (ValueError,TypeError): continue
+                if not 1<=stars<=5 or not isinstance(x['content']['label'],str) or not isinstance(x['id']['label'],str): continue
+                rows.append((platform,i,c,x['id']['label'],stars,x['content']['label'],url))
     else:
         data,_=paced(platform,gp.reviews,i,lang='en',country=c,sort=gp.Sort.NEWEST,count=a.reviews)
-        for x in data:
-            if isinstance(x,dict) and x.get('reviewId') and x.get('score') is not None:
-                rows.append((platform,i,c,x['reviewId'],x['score'],x.get('content'),source))
+        for x in normalize_reviews(data):
+            rows.append((platform,i,c,x['reviewId'],x['score'],x['content'],source))
     return rows[:a.reviews]
 pending=[t for t in targets if not done('reviews',':'.join(t[:3]))]
-if time.time()<android_blocked_until:
+if a.platform!='ios' and time.time()<android_blocked_until:
     try: wait_android()
     except DeferredRateLimit: pass
-if time.time()<android_blocked_until:
+if a.platform!='ios' and time.time()<android_blocked_until:
     deferred=sum(t[0]=='android' for t in pending)
     failed_tasks+=deferred
     pending=[t for t in pending if t[0]!='android']
