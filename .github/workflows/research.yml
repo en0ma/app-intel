@@ -11,24 +11,44 @@ jobs:
   research:
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        country: [us, gb, de, fr, ca, au, in, br, jp, kr, ng, za]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
       - run: pip install -r requirements.txt
-      - run: python -m py_compile collect.py
-      - run: python -u collect.py --countries us,gb --limit 5 --reviews 20
+      - run: python -m py_compile collect.py merge.py
+      - run: python -u collect.py --countries ${{ matrix.country }} --limit 20 --reviews 50
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: country-${{ matrix.country }}
+          path: results/
+          retention-days: 14
+  merge:
+    if: always() && !cancelled() && github.event.pull_request.head.repo.full_name == github.repository
+    needs: research
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: country-*
+          path: shards
+      - run: python -u merge.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: app-research-${{ github.run_id }}
-          path: |
-            results/reviews.csv
-            results/research.sqlite
-            results/apps.csv
-            results/themes.csv
-            results/errors.csv
-            results/summary.md
+          path: results/
           retention-days: 14
