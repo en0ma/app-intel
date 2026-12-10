@@ -43,6 +43,33 @@ def status_code(e):
 db.execute('CREATE TABLE IF NOT EXISTS cooldowns(platform TEXT PRIMARY KEY,until REAL)')
 row=db.execute("SELECT until FROM cooldowns WHERE platform='android'").fetchone()
 android_blocked_until=row[0] if row else 0.0
+class DeferredRateLimit(Exception): pass
+def cooldown(e):
+    global android_blocked_until
+    db.execute('CREATE TABLE IF NOT EXISTS rate_strikes(platform TEXT PRIMARY KEY,n INTEGER)')
+    row=db.execute("SELECT n FROM rate_strikes WHERE platform='android'").fetchone()
+    n=(row[0] if row else 0)+1
+    delay=min(3600,900*2**min(n-1,2))
+    header=getattr(e,'headers',None)
+    if header:
+        value=header.get('Retry-After','')
+        if value.isdigit(): delay=max(delay,int(value))
+        elif value:
+            from email.utils import parsedate_to_datetime
+            try: delay=max(delay,parsedate_to_datetime(value).timestamp()-time.time())
+            except (ValueError,TypeError,OverflowError): pass
+    android_blocked_until=time.time()+delay+random.uniform(5,30)
+    db.execute('INSERT OR REPLACE INTO rate_strikes VALUES(?,?)',('android',n))
+    db.execute('INSERT OR REPLACE INTO cooldowns VALUES(?,?)',('android',android_blocked_until)); db.commit()
+    logging.warning('Android rate limit: next permitted attempt in %.0f seconds',android_blocked_until-time.time())
+def wait_android():
+    delay=android_blocked_until-time.time()
+    if delay<=0: return
+    remaining=int(os.getenv('COLLECTION_BUDGET_SECONDS','2400'))-(time.monotonic()-started)
+    if delay+30>=remaining: raise DeferredRateLimit('Cooldown exceeds remaining slice budget')
+    logging.info('Waiting %.0f seconds for persisted Android cooldown',delay)
+    time.sleep(delay)
+
 def retry(fn,*args,**kwargs):
     for attempt in range(3):
         try: return fn(*args,**kwargs)
@@ -56,7 +83,7 @@ def android_search(term,country):
     # Smaller requests avoid some malformed result cards; local language is preferred.
     lang={'de':'de','fr':'fr','br':'pt','jp':'ja','kr':'ko'}.get(country,'en')
     global android_blocked_until
-    if time.time()<android_blocked_until: raise RuntimeError('Android cooldown active')
+    wait_android()
     last=None
     for language,limit in dict.fromkeys([(lang,min(a.limit,30)),('en',min(a.limit,30)),(lang,min(a.limit,10)),('en',min(a.limit,5))]):
         try:
@@ -69,9 +96,7 @@ def android_search(term,country):
             return valid
         except Exception as e:
             if status_code(e)==429:
-                android_blocked_until=time.time()+900
-                db.execute('CREATE TABLE IF NOT EXISTS cooldowns(platform TEXT PRIMARY KEY,until REAL)')
-                db.execute('INSERT OR REPLACE INTO cooldowns VALUES(?,?)',('android',android_blocked_until)); db.commit()
+                cooldown(e)
                 raise
             if not isinstance(e,(TypeError,ValueError,IndexError,KeyError,AttributeError)): raise
             last=e
@@ -98,10 +123,12 @@ for c in a.countries.split(','):
         except Exception as e: err('ios search',c+':'+term,e)
         if a.platform=='ios': continue
         if time.time()<android_blocked_until and not done('android search',c+':'+term):
-            failed_tasks+=1
-            logging.warning('Android discovery deferred until %s',android_blocked_until)
-            break
-        if not done('android search',c+':'+term): time.sleep(3)
+            try: wait_android()
+            except DeferredRateLimit:
+                failed_tasks+=1
+                logging.warning('Android discovery deferred until %s',android_blocked_until)
+                break
+        if not done('android search',c+':'+term): time.sleep(float(os.getenv('ANDROID_SEARCH_INTERVAL','8')))
         try:
             if done('android search',c+':'+term): raise AlreadyDone()
             for x in android_search(term,c):
@@ -156,6 +183,9 @@ def fetch_reviews(target):
     return rows[:a.reviews]
 pending=[t for t in targets if not done('reviews',':'.join(t[:3]))]
 if time.time()<android_blocked_until:
+    try: wait_android()
+    except DeferredRateLimit: pass
+if time.time()<android_blocked_until:
     deferred=sum(t[0]=='android' for t in pending)
     failed_tasks+=deferred
     pending=[t for t in pending if t[0]!='android']
@@ -183,8 +213,7 @@ with ThreadPoolExecutor(max_workers=workers) as pool:
             except Exception as e:
                 err('reviews',ctx,e)
                 if t[0]=='android' and status_code(e)==429:
-                    android_blocked_until=time.time()+900
-                    db.execute('INSERT OR REPLACE INTO cooldowns VALUES(?,?)',('android',android_blocked_until)); db.commit()
+                    cooldown(e)
             finished+=1
             if finished==1 or finished%10==0:
                 elapsed=max(1,time.monotonic()-review_started)
