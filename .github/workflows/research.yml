@@ -30,38 +30,49 @@ jobs:
       - run: python test_safe_records.py
       - run: python test_pagination.py
       - run: python test_ios_pagination.py
+      - run: python test_reconcile.py
       - uses: actions/download-artifact@v7
         with:
           github-token: ${{ github.token }}
           run-id: 48670760052
           name: recovery-${{ matrix.country }}-${{ matrix.platform }}
-          path: results
-      - name: Recover newer run 34 shard if available
+          path: recovery-input/29
+      - name: Recover run 34 shard
         uses: actions/download-artifact@v7
         continue-on-error: true
         with:
           github-token: ${{ github.token }}
           run-id: 48730028322
           name: recovery-${{ matrix.country }}-${{ matrix.platform }}
-          path: results
-      - name: Recover newest run 37 shard if available
+          path: recovery-input/34
+      - name: Recover run 37 shard
         uses: actions/download-artifact@v7
         continue-on-error: true
         with:
           github-token: ${{ github.token }}
           run-id: 48747113386
           name: recovery-${{ matrix.country }}-${{ matrix.platform }}
-          path: results
-      - run: rm -f results/complete.flag results/status.json results/recovery_blocked.flag
+          path: recovery-input/37
+      - name: Recover run 42 shard
+        uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48790312547
+          name: recovery-${{ matrix.country }}-${{ matrix.platform }}
+          path: recovery-input/42
       - uses: actions/cache/restore@v5
-        if: ${{ hashFiles('results/research.sqlite') == '' }}
         with:
           path: results/research.sqlite
           key: checkpoint-v11-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             checkpoint-v11-${{ matrix.country }}-${{ matrix.platform }}-
-      - name: Validate baseline
-        run: python -c "import sqlite3; d=sqlite3.connect('results/research.sqlite'); assert d.execute('pragma integrity_check').fetchone()[0]=='ok'; assert d.execute('select count(*) from apps').fetchone()[0]>0"
+      - name: Reconcile validated snapshots
+        run: |
+          mkdir -p results recovery-input/cache
+          if test -f results/research.sqlite; then mv results/research.sqlite recovery-input/cache/research.sqlite; fi
+          python reconcile.py --country ${{ matrix.country }} --platform ${{ matrix.platform }} recovery-input/cache/research.sqlite recovery-input/29/research.sqlite recovery-input/34/research.sqlite recovery-input/37/research.sqlite recovery-input/42/research.sqlite
+          rm -f results/complete.flag results/status.json results/recovery_blocked.flag
       - name: Check existing platform coverage
         run: |
           python - <<'PY'
@@ -75,7 +86,7 @@ jobs:
           apps=d.execute('SELECT count(*) FROM apps WHERE country=? AND platform=?',(country,platform)).fetchone()[0]
           reviews=d.execute('SELECT count(*) FROM reviews WHERE country=? AND platform=?',(country,platform)).fetchone()[0]
           pending=d.execute("SELECT count(*) FROM apps a WHERE country=? AND platform=? AND NOT EXISTS (SELECT 1 FROM checkpoints k WHERE k.scope=? AND k.stage='reviews' AND k.context=a.platform||':'||a.id||':'||a.country)",(country,platform,scope)).fetchone()[0]
-          if searches and apps and reviews and not pending and not d.execute("SELECT 1 FROM apps a WHERE country=? AND platform=? AND (SELECT count(*) FROM reviews r WHERE r.platform=a.platform AND r.app_id=a.id AND r.country=a.country)<50 LIMIT 1",(country,platform)).fetchone():
+          if False and searches and apps and reviews and not pending and not d.execute("SELECT 1 FROM apps a WHERE country=? AND platform=? AND (SELECT count(*) FROM reviews r WHERE r.platform=a.platform AND r.app_id=a.id AND r.country=a.country)<50 LIMIT 1",(country,platform)).fetchone():
               pathlib.Path('results/complete.flag').touch()
               pathlib.Path('results/status.json').write_text(json.dumps({'status':'complete','country':country,'platform':platform,'reused':True}))
               print('Existing platform checkpoint complete; no store requests needed')
@@ -279,38 +290,49 @@ jobs:
       - run: python test_safe_records.py
       - run: python test_pagination.py
       - run: python test_ios_pagination.py
+      - run: python test_reconcile.py
       - uses: actions/download-artifact@v7
         with:
           github-token: ${{ github.token }}
           run-id: 48670760052
           name: recovery-${{ matrix.country }}-${{ matrix.platform }}
-          path: results
-      - name: Recover newer run 34 shard if available
+          path: recovery-input/29
+      - name: Recover run 34 shard
         uses: actions/download-artifact@v7
         continue-on-error: true
         with:
           github-token: ${{ github.token }}
           run-id: 48730028322
           name: recovery-${{ matrix.country }}-${{ matrix.platform }}
-          path: results
-      - name: Recover newest run 37 shard if available
+          path: recovery-input/34
+      - name: Recover run 37 shard
         uses: actions/download-artifact@v7
         continue-on-error: true
         with:
           github-token: ${{ github.token }}
           run-id: 48747113386
           name: recovery-${{ matrix.country }}-${{ matrix.platform }}
-          path: results
-      - run: rm -f results/complete.flag results/status.json results/recovery_blocked.flag
+          path: recovery-input/37
+      - name: Recover run 42 shard
+        uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48790312547
+          name: recovery-${{ matrix.country }}-${{ matrix.platform }}
+          path: recovery-input/42
       - uses: actions/cache/restore@v5
-        if: ${{ hashFiles('results/research.sqlite') == '' }}
         with:
           path: results/research.sqlite
           key: checkpoint-v11-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             checkpoint-v11-${{ matrix.country }}-${{ matrix.platform }}-
-      - name: Validate baseline
-        run: python -c "import sqlite3; d=sqlite3.connect('results/research.sqlite'); assert d.execute('pragma integrity_check').fetchone()[0]=='ok'; assert d.execute('select count(*) from apps').fetchone()[0]>0"
+      - name: Reconcile validated snapshots
+        run: |
+          mkdir -p results recovery-input/cache
+          if test -f results/research.sqlite; then mv results/research.sqlite recovery-input/cache/research.sqlite; fi
+          python reconcile.py --country ${{ matrix.country }} --platform ${{ matrix.platform }} recovery-input/cache/research.sqlite recovery-input/29/research.sqlite recovery-input/34/research.sqlite recovery-input/37/research.sqlite recovery-input/42/research.sqlite
+          rm -f results/complete.flag results/status.json results/recovery_blocked.flag
       - name: Check existing platform coverage
         run: |
           python - <<'PY'
@@ -324,7 +346,7 @@ jobs:
           apps=d.execute('SELECT count(*) FROM apps WHERE country=? AND platform=?',(country,platform)).fetchone()[0]
           reviews=d.execute('SELECT count(*) FROM reviews WHERE country=? AND platform=?',(country,platform)).fetchone()[0]
           pending=d.execute("SELECT count(*) FROM apps a WHERE country=? AND platform=? AND NOT EXISTS (SELECT 1 FROM checkpoints k WHERE k.scope=? AND k.stage='reviews' AND k.context=a.platform||':'||a.id||':'||a.country)",(country,platform,scope)).fetchone()[0]
-          if searches and apps and reviews and not pending and not d.execute("SELECT 1 FROM apps a WHERE country=? AND platform=? AND (SELECT count(*) FROM reviews r WHERE r.platform=a.platform AND r.app_id=a.id AND r.country=a.country)<50 LIMIT 1",(country,platform)).fetchone():
+          if False and searches and apps and reviews and not pending and not d.execute("SELECT 1 FROM apps a WHERE country=? AND platform=? AND (SELECT count(*) FROM reviews r WHERE r.platform=a.platform AND r.app_id=a.id AND r.country=a.country)<50 LIMIT 1",(country,platform)).fetchone():
               pathlib.Path('results/complete.flag').touch()
               pathlib.Path('results/status.json').write_text(json.dumps({'status':'complete','country':country,'platform':platform,'reused':True}))
               print('Existing platform checkpoint complete; no store requests needed')
