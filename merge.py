@@ -46,7 +46,7 @@ for table in ['apps','reviews','errors','unique_apps','unique_reviews','signals'
     cur=db.execute('SELECT * FROM '+table)
     with (out/(table+'.csv')).open('w',newline='') as f:
         w=csv.writer(f); w.writerow([x[0] for x in cur.description]); w.writerows(cur)
-lines=['# App Intel v0.4','Country databases received: '+str(len(paths)),'| Platform | Unique apps | Unique reviews | Negative reviews |','|---|---:|---:|---:|']
+lines=['# App Intel v1.0','Country databases received: '+str(len(paths)),'| Platform | Unique apps | Unique reviews | Negative reviews |','|---|---:|---:|---:|']
 for p in ('ios','android'):
     a=db.execute('SELECT count(*) FROM unique_apps WHERE platform=?',(p,)).fetchone()[0]
     r,n=db.execute('SELECT count(*),coalesce(sum(stars<=3),0) FROM unique_reviews WHERE platform=?',(p,)).fetchone()
@@ -61,9 +61,20 @@ countries=db.execute('SELECT count(DISTINCT country) FROM apps').fetchone()[0]
 coverage=db.execute('SELECT country,platform,count(*) FROM apps GROUP BY country,platform').fetchall()
 import json
 statuses=[json.loads(p.read_text()) for p in Path('shards/recovery').rglob('status.json')]
-status='fatal' if countries!=12 or os.getenv('COUNTRY_JOBS_RESULT') not in (None,'success') else ('partial' if len(statuses)!=24 or any(s['status']!='complete' for s in statuses) or len(coverage)!=24 else 'complete')
+reports=[]
+for path in sorted(Path('shards/recovery').rglob('coverage.json')):
+    data=json.loads(path.read_text())
+    status_path=path.with_name('status.json')
+    meta=json.loads(status_path.read_text()) if status_path.exists() else {}
+    reports.append(dict(country=meta.get('country'),platform=meta.get('platform'),**data))
+expected={(c,p) for c in 'us gb de fr ca au in br jp kr ng za'.split() for p in ('ios','android')}
+received={(s.get('country'),s.get('platform')) for s in statuses}
+report_keys={(s.get('country'),s.get('platform')) for s in reports}
+audit={'missing_datasets':sorted(expected-received),'missing_reports':sorted(expected-report_keys),'missing_searches':sum(len(r.get('missing_searches',[])) for r in reports),'missing_reviews':sum(len(r.get('missing_reviews',[])) for r in reports),'reports':reports}
+(out/'coverage.json').write_text(json.dumps(audit,indent=2))
+status='fatal' if countries!=12 or len(coverage)!=24 or received!=expected else ('partial' if report_keys!=expected or audit['missing_searches'] or audit['missing_reviews'] or any(s['status']!='complete' for s in statuses) or os.getenv('COUNTRY_JOBS_RESULT') not in (None,'success') else 'complete')
 (out/'status.json').write_text(json.dumps({'status':status,'countries':countries,'coverage':coverage,'recovery':statuses},indent=2))
 print('Collection status:',status)
 db.close()
 if status=='fatal': raise SystemExit('Fatal collection or missing country coverage')
-if status=='partial': print('::warning::Partial research; usable dataset preserved')
+if status=='partial': raise SystemExit('Partial research; usable dataset preserved')
