@@ -13,6 +13,7 @@ db=sqlite3.connect(root/'research.sqlite')
 db.executescript("""CREATE TABLE IF NOT EXISTS apps(platform TEXT,id TEXT,country TEXT,name TEXT,rating REAL,rating_count INTEGER,installs TEXT,source TEXT,observed TEXT,PRIMARY KEY(platform,id,country)); CREATE TABLE IF NOT EXISTS reviews(platform TEXT,app_id TEXT,country TEXT,id TEXT,stars INTEGER,body TEXT,source TEXT,PRIMARY KEY(platform,app_id,country,id)); CREATE TABLE IF NOT EXISTS errors(stage TEXT,context TEXT,message TEXT);""")
 import google_play_scraper as gp
 from safe_records import normalize_apps, normalize_reviews, install_safe_parser
+from ios_pagination import pagination as ios_pagination, BLOCKED as IOS_BLOCKED, UNVERIFIED as IOS_UNVERIFIED, DUPLICATE as IOS_DUPLICATE
 install_safe_parser()
 import random, urllib.error, socket, logging, hashlib
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
@@ -192,13 +193,8 @@ def fetch_reviews(target):
                 if not isinstance(rid,str) or not rid or not isinstance(body,str) or not 1<=stars<=5: raise ValueError()
                 rows.append((platform,i,c,rid,stars,body,url))
             except (TypeError,KeyError,ValueError,AttributeError): rejected+=1
-        links=feed.get('link',[])
-        if isinstance(links,dict): links=[links]
-        if not isinstance(links,list): raise ValueError('Invalid Apple links')
-        rels=[x.get('attributes',{}).get('rel') for x in links if isinstance(x,dict) and isinstance(x.get('attributes'),dict)]
-        terminal='last' in rels and 'next' not in rels
-        next_cursor=None if terminal else str(page+1)
-        if page>=10 and not terminal: next_cursor=None
+        next_cursor,terminal=ios_pagination(feed,page,i,c,bool(rows))
+
     else:
         if hasattr(gp,'review_page'):
             data,next_cursor=paced(platform,gp.review_page,i,lang='en',country=c,token=cursor,count=50)
@@ -210,6 +206,14 @@ def fetch_reviews(target):
         rejected=len(data)-len(valid)
         rows=[(platform,i,c,x['reviewId'],x['score'],x['content'],source) for x in valid]
     return rows,cursor,next_cursor,rejected,terminal
+# One-time repair of legacy unfinished iOS cursor histories. Reviews are never deleted.
+db.execute("CREATE TABLE IF NOT EXISTS recovery_migrations(scope TEXT,name TEXT,PRIMARY KEY(scope,name))")
+db.execute("CREATE TABLE IF NOT EXISTS ios_page_signatures(scope TEXT,context TEXT,signature TEXT,PRIMARY KEY(scope,context,signature))")
+if a.platform in ('ios','both') and not db.execute("SELECT 1 FROM recovery_migrations WHERE scope=? AND name='ios-pagination-v2'",(scope,)).fetchone():
+    repaired=db.execute("DELETE FROM review_pages WHERE scope=? AND context LIKE 'ios:%' AND NOT EXISTS (SELECT 1 FROM checkpoints k WHERE k.scope=review_pages.scope AND k.stage='reviews' AND k.context=review_pages.context)",(scope,)).rowcount
+    db.execute("INSERT INTO recovery_migrations VALUES(?,?)",(scope,'ios-pagination-v2'))
+    db.commit()
+    logging.warning('iOS pagination migration: removed %d obsolete page checkpoints; retained all reviews',repaired)
 page_cursors={}
 for ctx,nxt in db.execute("SELECT context,next_cursor FROM review_pages WHERE scope=? ORDER BY rowid",(scope,)):
     page_cursors[ctx]=nxt
@@ -225,7 +229,8 @@ for t in targets:
     if not done('reviews',ctx) and db.execute('SELECT count(*) FROM reviews WHERE platform=? AND app_id=? AND country=?',t[:3]).fetchone()[0]>=a.reviews:
         db.execute('INSERT OR REPLACE INTO task_status VALUES(?,?,?,?)',(scope,ctx,'COMPLETE','Existing target met'))
         mark('reviews',ctx)
-pending=[t for t in targets if not done('reviews',':'.join(t[:3]))]
+pending=[t for t in targets if not done('reviews',':'.join(t[:3])) and not (t[0]=='ios' and page_cursors.get(':'.join(t[:3])) in IOS_BLOCKED)]
+logging.warning('Recovery startup platform=%s targets=%d actionable=%d blocked_ios=%d',a.platform,len(targets),len(pending),sum(t[0]=='ios' and page_cursors.get(':'.join(t[:3])) in IOS_BLOCKED for t in targets))
 if a.platform!='ios' and time.time()<android_blocked_until:
     try: wait_android()
     except DeferredRateLimit: pass
@@ -254,7 +259,15 @@ with ThreadPoolExecutor(max_workers=workers) as pool:
             try:
                 rows,cursor,next_cursor,rejected,terminal=future.result()
                 key=cursor or ''
-                if next_cursor is not None and (next_cursor==cursor or db.execute('SELECT 1 FROM review_pages WHERE scope=? AND context=? AND cursor=?',(scope,ctx,next_cursor)).fetchone()): raise ValueError('Repeated review cursor')
+                repeated=next_cursor is not None and next_cursor not in IOS_BLOCKED and (next_cursor==cursor or db.execute('SELECT 1 FROM review_pages WHERE scope=? AND context=? AND cursor=?',(scope,ctx,next_cursor)).fetchone())
+                if repeated:
+                    if t[0]=='ios': next_cursor=IOS_UNVERIFIED
+                    else: raise ValueError('Repeated review cursor')
+                if t[0]=='ios' and rows:
+                    signature=hashlib.sha256(json.dumps(sorted({r[3] for r in rows})).encode()).hexdigest()
+                    seen=db.execute('SELECT 1 FROM ios_page_signatures WHERE scope=? AND context=? AND signature=?',(scope,ctx,signature)).fetchone()
+                    if seen and not terminal and next_cursor not in IOS_BLOCKED: next_cursor=IOS_DUPLICATE
+                    db.execute('INSERT OR IGNORE INTO ios_page_signatures VALUES(?,?,?)',(scope,ctx,signature))
                 before=db.execute('SELECT count(*) FROM reviews WHERE platform=? AND app_id=? AND country=?',t[:3]).fetchone()[0]
                 db.executemany('INSERT OR REPLACE INTO reviews VALUES(?,?,?,?,?,?,?)',rows)
                 count=db.execute('SELECT count(*) FROM reviews WHERE platform=? AND app_id=? AND country=?',t[:3]).fetchone()[0]
@@ -262,6 +275,7 @@ with ThreadPoolExecutor(max_workers=workers) as pool:
                 page_cursors[ctx]=next_cursor
                 bad=db.execute('SELECT coalesce(sum(rejected),0) FROM review_pages WHERE scope=? AND context=?',(scope,ctx)).fetchone()[0]
                 state='COMPLETE' if count>=a.reviews else ('EXHAUSTED_WITH_REJECTIONS' if terminal and bad else ('EXHAUSTED' if terminal else ('EMPTY_UNVERIFIED' if count==0 else 'PARTIAL')))
+                if t[0]=='ios' and state not in ('COMPLETE','EXHAUSTED','EXHAUSTED_WITH_REJECTIONS') and next_cursor in IOS_BLOCKED: state=next_cursor
                 if state=='PARTIAL' and next_cursor is not None and not expired(): queue.append(t)
                 if state=='EMPTY_UNVERIFIED' and next_cursor is not None and not expired(): queue.append(t)
                 if terminal and bad: logging.warning('Terminal feed contains rejected records context=%s rejected=%d',ctx,bad)
@@ -311,11 +325,15 @@ print(report)
 missing_searches=[p+':'+country+':'+term for p in ('ios','android') if a.platform in ('both',p) for country in a.countries.split(',') for term in a.terms.split(',') if not done(p+' search',country+':'+term)]
 missing_reviews=[ ':'.join(t[:3]) for t in targets if not done('reviews',':'.join(t[:3]))]
 status='partial' if not ok or missing_searches or missing_reviews else 'complete'
-(root/'coverage.json').write_text(json.dumps({'missing_searches':missing_searches,'missing_reviews':missing_reviews,'historical_errors':initial_errors,'current_errors':db.execute('SELECT count(*) FROM errors').fetchone()[0]-initial_errors,'rejected_records':db.execute('SELECT coalesce(sum(rejected),0) FROM review_pages WHERE scope=?',(scope,)).fetchone()[0],'task_status':db.execute('SELECT context,status,detail FROM task_status WHERE scope=?',(scope,)).fetchall()},indent=2))
+blocked_ios=[ctx for ctx in missing_reviews if ctx.startswith('ios:') and page_cursors.get(ctx) in IOS_BLOCKED]
+if a.platform=='ios' and missing_reviews and not missing_searches and len(blocked_ios)==len(missing_reviews):
+    (root/'recovery_blocked.flag').touch()
+    logging.warning('Remaining %d iOS tasks require pagination evidence; no repeat requests this run',len(blocked_ios))
+(root/'coverage.json').write_text(json.dumps({'missing_searches':missing_searches,'missing_reviews':missing_reviews,'blocked_ios':blocked_ios,'historical_errors':initial_errors,'current_errors':db.execute('SELECT count(*) FROM errors').fetchone()[0]-initial_errors,'rejected_records':db.execute('SELECT coalesce(sum(rejected),0) FROM review_pages WHERE scope=?',(scope,)).fetchone()[0],'task_status':db.execute('SELECT context,status,detail FROM task_status WHERE scope=?',(scope,)).fetchall()},indent=2))
 logging.info('coverage status=%s missing_searches=%d missing_reviews=%d historical_errors=%d',status,len(missing_searches),len(missing_reviews),initial_errors)
 (root/'status.json').write_text(json.dumps({'status':status,'platform':a.platform,'country':a.countries,'unfinished_attempts':failed_tasks}))
 db.close()
 if status=='partial': raise SystemExit(75)
-if paused: raise SystemExit('Time budget reached; checkpoint saved; rerun failed jobs to resume')
-if failed_tasks: raise SystemExit(f'{failed_tasks} unfinished tasks; rerun to retry')
+if paused and a.platform!='ios': raise SystemExit('Time budget reached; checkpoint saved; rerun failed jobs to resume')
+if failed_tasks and a.platform!='ios': raise SystemExit(f'{failed_tasks} unfinished tasks; rerun to retry')
 if not ok: raise SystemExit('Incomplete collection: at least one store returned no apps or reviews')
