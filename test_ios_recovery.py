@@ -2,7 +2,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from ios_recovery import init_rate,check_rate,record_limit,prepare_positions,SourceBlocked,reserve_web,remember_missing,next_due
+from ios_recovery import init_rate,check_rate,record_limit,prepare_positions,SourceBlocked,reserve_web,remember_missing,next_due,update_web_pace
 
 class DurableRecovery(unittest.TestCase):
     def test_rate_limit_persists_across_connections(self):
@@ -69,4 +69,29 @@ class DurableRecovery(unittest.TestCase):
             with self.assertRaisesRegex(SourceBlocked,'WEB_NOT_FOUND'):
                 reserve_web(path,'us','r2','url1',cap=2,now=300)
             self.assertEqual(reserve_web(path,'us','r2','url3',cap=2,now=300),0)
+    def test_unlimited_reservations_and_persistent_pacing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'db.sqlite'
+            with sqlite3.connect(path) as db: init_rate(db)
+            for n in range(45):
+                self.assertEqual(reserve_web(path,'us','r',str(n),now=100+n*12),0)
+            self.assertEqual(reserve_web(path,'us','r2','next',now=100+44*12+1),11)
+            for _ in range(10): pace=update_web_pace(path,'us',True)
+            self.assertAlmostEqual(pace,10.8)
+            for _ in range(150): pace=update_web_pace(path,'us',True)
+            self.assertEqual(pace,5.0)
+            self.assertEqual(update_web_pace(path,'us',False,limited=True),12.0)
+            self.assertEqual(update_web_pace(path,'us',False,limited=True),24.0)
+            with sqlite3.connect(path) as db:
+                self.assertEqual(db.execute("SELECT spacing FROM ios_web_pacing WHERE country='us'").fetchone()[0],24.0)
+    def test_legacy_budget_block_reopens_without_count_cap(self):
+        db=sqlite3.connect(':memory:')
+        init_rate(db)
+        db.executescript("""CREATE TABLE recovery_migrations(scope TEXT,name TEXT,PRIMARY KEY(scope,name));
+        CREATE TABLE checkpoints(scope TEXT,stage TEXT,context TEXT,PRIMARY KEY(scope,stage,context));
+        CREATE TABLE review_pages(scope TEXT,context TEXT,cursor TEXT,next_cursor TEXT,rejected INTEGER,terminal INTEGER,PRIMARY KEY(scope,context,cursor));""")
+        db.execute("INSERT INTO review_pages VALUES('s','ios:a:us','web:20','WEB_BUDGET_DEFERRED',0,0)")
+        db.execute("INSERT INTO ios_web_budget VALUES('us','100',30,10)")
+        self.assertEqual(prepare_positions(db,'s','100',now=100),1)
+        self.assertEqual(db.execute("SELECT cursor FROM ios_resume_positions").fetchone()[0],'web:20')
 if __name__=='__main__': unittest.main()

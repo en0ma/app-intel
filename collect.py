@@ -15,7 +15,7 @@ import google_play_scraper as gp
 from safe_records import normalize_apps, normalize_reviews, install_safe_parser
 from ios_pagination import pagination as ios_pagination, BLOCKED as IOS_BLOCKED, UNVERIFIED as IOS_UNVERIFIED, DUPLICATE as IOS_DUPLICATE, restore_cursor as restore_ios_cursor, recover_page as recover_ios_page, feed_entries as ios_feed_entries
 from ios_sources import rss_urls, web_url, parse_web_page
-from ios_recovery import init_rate, check_rate, record_limit, prepare_positions, SourceBlocked, reserve_web, remember_missing, next_due
+from ios_recovery import init_rate, check_rate, record_limit, prepare_positions, SourceBlocked, reserve_web, remember_missing, next_due, update_web_pace
 if a.platform in ('ios','both'): init_rate(db)
 install_safe_parser()
 import random, urllib.error, socket, logging, hashlib
@@ -176,13 +176,13 @@ def paced(platform,fn,*args,**kwargs):
         raise
 # Source-specific durable rate limits, shared across collection slices.
 ios_run_id=os.getenv('GITHUB_RUN_ID','local')+':'+os.getenv('GITHUB_RUN_ATTEMPT','1')
-ios_web_cap=max(1,min(30,int(os.getenv('IOS_WEB_MAX_REQUESTS','30'))))
+ios_web_cap=None  # Collection time and source availability, not a request-count cap.
 def apple_request(country,source,fn,url):
     check_rate(root/'research.sqlite',country,source)
     def guarded(address):
         check_rate(root/'research.sqlite',country,source)
         if source=='web':
-            delay=reserve_web(root/'research.sqlite',country,ios_run_id,address,ios_web_cap,12)
+            delay=reserve_web(root/'research.sqlite',country,ios_run_id,address)
             if delay: time.sleep(delay)
             check_rate(root/'research.sqlite',country,source)
         return fn(address)
@@ -193,6 +193,7 @@ def apple_request(country,source,fn,url):
         if code in (401,403,429):
             headers=getattr(exc,'headers',None)
             state=record_limit(root/'research.sqlite',country,source,code,headers.get('Retry-After') if headers else None)
+            if source=='web': update_web_pace(root/'research.sqlite',country,False,limited=True)
             logging.warning('Apple persisted source limit country=%s source=%s http=%s state=%s',country,source,code,state)
             raise SourceBlocked(state) from exc
         raise
@@ -209,6 +210,8 @@ def website_page(target,cursor,offset):
     try:
         payload=apple_request(c,'web',fetch_web_reviews,url)
         records,nxt,terminal,rejected=parse_web_page(payload,c,i,offset)
+        spacing=update_web_pace(root/'research.sqlite',c,bool(records) and not rejected)
+        logging.info('Apple adaptive web spacing country=%s seconds=%.2f',c,spacing)
         logging.warning('Apple website fallback context=%s offset=%d rows=%d next=%s terminal=%s',':'.join(target[:3]),offset,len(records),nxt,terminal)
         return [(platform,i,c,rid,stars,body,url) for rid,stars,body in records],cursor,nxt,rejected,terminal
     except SourceBlocked as exc:
@@ -216,6 +219,7 @@ def website_page(target,cursor,offset):
     except Exception as exc:
         code=status_code(exc)
         logging.warning('Apple website fallback unavailable context=%s http=%s type=%s',':'.join(target[:3]),code,type(exc).__name__)
+        update_web_pace(root/'research.sqlite',c,False)
         if code==404: remember_missing(root/'research.sqlite',url)
         return [],cursor,'WEB_NOT_FOUND' if code==404 else 'WEB_SOURCE_UNAVAILABLE',0,False
 

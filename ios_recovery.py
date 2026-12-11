@@ -20,9 +20,11 @@ def init_rate(db):
       country TEXT,run_id TEXT,requests INTEGER,last_request REAL,PRIMARY KEY(country,run_id))""")
     db.execute("""CREATE TABLE IF NOT EXISTS ios_web_missing(
       url TEXT PRIMARY KEY,observed REAL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS ios_web_pacing(
+      country TEXT PRIMARY KEY,spacing REAL,success_streak INTEGER)""")
     db.commit()
 
-def reserve_web(path,country,run_id,url,cap=30,spacing=12,now=None):
+def reserve_web(path,country,run_id,url,cap=None,spacing=None,now=None):
     """Reserve an actual HTTP attempt, including retries. Return required delay."""
     now=time.time() if now is None else now
     with sqlite3.connect(path,timeout=30) as db:
@@ -31,16 +33,38 @@ def reserve_web(path,country,run_id,url,cap=30,spacing=12,now=None):
             raise SourceBlocked('WEB_NOT_FOUND')
         row=db.execute("SELECT requests,last_request FROM ios_web_budget WHERE country=? AND run_id=?",(country,run_id)).fetchone()
         count,last=row if row else (0,0)
-        if count>=cap: raise SourceBlocked(BUDGET)
-        delay=max(0,last+spacing-now) if count else 0
+        if cap is not None and count>=cap: raise SourceBlocked(BUDGET)
+        pace=db.execute("SELECT spacing FROM ios_web_pacing WHERE country=?",(country,)).fetchone()
+        spacing=spacing if spacing is not None else (pace[0] if pace else 12.0)
+        previous=db.execute("SELECT max(last_request) FROM ios_web_budget WHERE country=?",(country,)).fetchone()[0]
+        delay=max(0,previous+spacing-now) if previous is not None else 0
         db.execute("INSERT OR REPLACE INTO ios_web_budget VALUES(?,?,?,?)",(country,run_id,count+1,now+delay))
     return delay
+
+def update_web_pace(path,country,success,limited=False):
+    """Only validated nonempty review pages build the success streak."""
+    with sqlite3.connect(path,timeout=30) as db:
+        db.execute('BEGIN IMMEDIATE')
+        row=db.execute("SELECT spacing,success_streak FROM ios_web_pacing WHERE country=?",(country,)).fetchone()
+        spacing,streak=row if row else (12.0,0)
+        if limited:
+            spacing=min(120.0,max(12.0,spacing*2))
+            streak=0
+        elif success:
+            streak+=1
+            if streak>=10:
+                spacing=max(5.0,spacing*0.9)
+                streak=0
+        else:
+            streak=0
+        db.execute("INSERT OR REPLACE INTO ios_web_pacing VALUES(?,?,?)",(country,spacing,streak))
+    return spacing
 
 def remember_missing(path,url):
     with sqlite3.connect(path,timeout=30) as db:
         db.execute("INSERT OR IGNORE INTO ios_web_missing VALUES(?,?)",(url,time.time()))
 
-def eligible_at(db,country,state,run_id,cap=30,now=None):
+def eligible_at(db,country,state,run_id,cap=None,now=None):
     """Return the next eligible time, or None for unavailable/budget-spent sources."""
     now=time.time() if now is None else now
     source=next((k for k,v in DEFERRED.items() if v==state),None)
@@ -48,7 +72,7 @@ def eligible_at(db,country,state,run_id,cap=30,now=None):
     if source is None: return None
     if source=='web':
         row=db.execute("SELECT requests FROM ios_web_budget WHERE country=? AND run_id=?",(country,run_id)).fetchone()
-        if row and row[0]>=cap: return None
+        if cap is not None and row and row[0]>=cap: return None
     row=db.execute("SELECT until,denied FROM ios_source_limits WHERE country=? AND source=?",(country,source)).fetchone()
     if row and row[1]: return None
     return max(now,row[0]) if row else now
@@ -78,7 +102,7 @@ def record_limit(path,country,source,code,retry_after=None,now=None):
         db.execute("INSERT OR REPLACE INTO ios_source_limits VALUES(?,?,?,?,?)",(country,source,until,strikes,denied))
     return DENIED[source] if denied else DEFERRED[source]
 
-def prepare_positions(db,scope,run_id,cap=30,now=None):
+def prepare_positions(db,scope,run_id,cap=None,now=None):
     """Retain prior chains. Persist overrides until a page is committed."""
     db.execute("""CREATE TABLE IF NOT EXISTS ios_resume_positions(
       scope TEXT,context TEXT,cursor TEXT,PRIMARY KEY(scope,context))""")
@@ -108,7 +132,7 @@ def prepare_positions(db,scope,run_id,cap=30,now=None):
     db.commit()
     return count
 
-def next_due(db,scope,run_id,cap=30,now=None):
+def next_due(db,scope,run_id,cap=None,now=None):
     now=time.time() if now is None else now
     due=[]
     for ctx,state in db.execute("""SELECT p.context,p.next_cursor FROM review_pages p
