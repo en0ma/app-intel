@@ -29,6 +29,7 @@ jobs:
       - run: python test_resume.py
       - run: python test_safe_records.py
       - run: python test_pagination.py
+      - run: python test_ios_pagination.py
       - uses: actions/download-artifact@v7
         with:
           github-token: ${{ github.token }}
@@ -43,7 +44,15 @@ jobs:
           run-id: 48730028322
           name: recovery-${{ matrix.country }}-${{ matrix.platform }}
           path: results
-      - run: rm -f results/complete.flag results/status.json
+      - name: Recover newest run 37 shard if available
+        uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48747113386
+          name: recovery-${{ matrix.country }}-${{ matrix.platform }}
+          path: results
+      - run: rm -f results/complete.flag results/status.json results/recovery_blocked.flag
       - uses: actions/cache/restore@v5
         if: ${{ hashFiles('results/research.sqlite') == '' }}
         with:
@@ -73,7 +82,7 @@ jobs:
           else: print(f'Resuming {country}/{platform}: pending reviews={pending}, discovery complete={searches}')
           PY
       - name: Collect slice 1
-        if: ${{ success() && hashFiles('results/complete.flag') == '' }}
+        if: ${{ success() && hashFiles('results/complete.flag') == '' && hashFiles('results/recovery_blocked.flag') == '' }}
         run: |
           rm -f results/status.json
           set +e
@@ -89,7 +98,7 @@ jobs:
           path: results/research.sqlite
           key: checkpoint-v11-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-1
       - name: Collect slice 2
-        if: ${{ success() && hashFiles('results/complete.flag') == '' }}
+        if: ${{ success() && hashFiles('results/complete.flag') == '' && hashFiles('results/recovery_blocked.flag') == '' }}
         run: |
           rm -f results/status.json
           set +e
@@ -105,7 +114,7 @@ jobs:
           path: results/research.sqlite
           key: checkpoint-v11-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-2
       - name: Collect slice 3
-        if: ${{ success() && hashFiles('results/complete.flag') == '' }}
+        if: ${{ success() && hashFiles('results/complete.flag') == '' && hashFiles('results/recovery_blocked.flag') == '' }}
         run: |
           rm -f results/status.json
           set +e
@@ -121,7 +130,7 @@ jobs:
           path: results/research.sqlite
           key: checkpoint-v11-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-3
       - name: Collect slice 4
-        if: ${{ success() && hashFiles('results/complete.flag') == '' }}
+        if: ${{ success() && hashFiles('results/complete.flag') == '' && hashFiles('results/recovery_blocked.flag') == '' }}
         run: |
           rm -f results/status.json
           set +e
@@ -137,7 +146,7 @@ jobs:
           path: results/research.sqlite
           key: checkpoint-v11-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-4
       - name: Collect slice 5
-        if: ${{ success() && hashFiles('results/complete.flag') == '' }}
+        if: ${{ success() && hashFiles('results/complete.flag') == '' && hashFiles('results/recovery_blocked.flag') == '' }}
         run: |
           rm -f results/status.json
           set +e
@@ -153,7 +162,7 @@ jobs:
           path: results/research.sqlite
           key: checkpoint-v11-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-5
       - name: Collect slice 6
-        if: ${{ success() && hashFiles('results/complete.flag') == '' }}
+        if: ${{ success() && hashFiles('results/complete.flag') == '' && hashFiles('results/recovery_blocked.flag') == '' }}
         run: |
           rm -f results/status.json
           set +e
@@ -169,7 +178,7 @@ jobs:
           path: results/research.sqlite
           key: checkpoint-v11-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-6
       - name: Collect slice 7
-        if: ${{ success() && hashFiles('results/complete.flag') == '' }}
+        if: ${{ success() && hashFiles('results/complete.flag') == '' && hashFiles('results/recovery_blocked.flag') == '' }}
         run: |
           rm -f results/status.json
           set +e
@@ -185,7 +194,7 @@ jobs:
           path: results/research.sqlite
           key: checkpoint-v11-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-7
       - name: Collect slice 8
-        if: ${{ success() && hashFiles('results/complete.flag') == '' }}
+        if: ${{ success() && hashFiles('results/complete.flag') == '' && hashFiles('results/recovery_blocked.flag') == '' }}
         run: |
           rm -f results/status.json
           set +e
@@ -201,7 +210,7 @@ jobs:
           path: results/research.sqlite
           key: checkpoint-v11-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-8
       - name: Collect slice 9
-        if: ${{ success() && hashFiles('results/complete.flag') == '' }}
+        if: ${{ success() && hashFiles('results/complete.flag') == '' && hashFiles('results/recovery_blocked.flag') == '' }}
         run: |
           rm -f results/status.json
           set +e
@@ -217,7 +226,7 @@ jobs:
           path: results/research.sqlite
           key: checkpoint-v11-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-9
       - name: Collect slice 10
-        if: ${{ success() && hashFiles('results/complete.flag') == '' }}
+        if: ${{ success() && hashFiles('results/complete.flag') == '' && hashFiles('results/recovery_blocked.flag') == '' }}
         run: |
           rm -f results/status.json
           set +e
@@ -269,6 +278,7 @@ jobs:
       - run: python test_resume.py
       - run: python test_safe_records.py
       - run: python test_pagination.py
+      - run: python test_ios_pagination.py
       - uses: actions/download-artifact@v7
         with:
           github-token: ${{ github.token }}
@@ -283,7 +293,15 @@ jobs:
           run-id: 48730028322
           name: recovery-${{ matrix.country }}-${{ matrix.platform }}
           path: results
-      - run: rm -f results/complete.flag results/status.json
+      - name: Recover newest run 37 shard if available
+        uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48747113386
+          name: recovery-${{ matrix.country }}-${{ matrix.platform }}
+          path: results
+      - run: rm -f results/complete.flag results/status.json results/recovery_blocked.flag
       - uses: actions/cache/restore@v5
         if: ${{ hashFiles('results/research.sqlite') == '' }}
         with:
