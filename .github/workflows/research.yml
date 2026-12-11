@@ -35,8 +35,17 @@ jobs:
           run-id: 48670760052
           name: recovery-${{ matrix.country }}-${{ matrix.platform }}
           path: results
+      - name: Recover newer run 34 shard if available
+        uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48730028322
+          name: recovery-${{ matrix.country }}-${{ matrix.platform }}
+          path: results
       - run: rm -f results/complete.flag results/status.json
       - uses: actions/cache/restore@v5
+        if: ${{ hashFiles('results/research.sqlite') == '' }}
         with:
           path: results/research.sqlite
           key: checkpoint-v11-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -266,8 +275,17 @@ jobs:
           run-id: 48670760052
           name: recovery-${{ matrix.country }}-${{ matrix.platform }}
           path: results
+      - name: Recover newer run 34 shard if available
+        uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48730028322
+          name: recovery-${{ matrix.country }}-${{ matrix.platform }}
+          path: results
       - run: rm -f results/complete.flag results/status.json
       - uses: actions/cache/restore@v5
+        if: ${{ hashFiles('results/research.sqlite') == '' }}
         with:
           path: results/research.sqlite
           key: checkpoint-v11-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}
