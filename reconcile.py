@@ -4,6 +4,8 @@ import json
 import os
 import re
 import sqlite3
+import shutil
+import tempfile
 from pathlib import Path
 
 def inspect(path,country,platform):
@@ -17,33 +19,59 @@ def inspect(path,country,platform):
         reviews=db.execute('SELECT count(*) FROM reviews WHERE country=? AND platform=?',(country,platform)).fetchone()[0]
         checkpoints=db.execute('SELECT count(*) FROM checkpoints').fetchone()[0]
         if not apps: raise ValueError('zero matching apps')
-        if db.execute('SELECT count(*) FROM apps WHERE country!=? OR platform!=?',(country,platform)).fetchone()[0]: raise ValueError('foreign app records')
-        if db.execute('SELECT count(*) FROM reviews WHERE country!=? OR platform!=?',(country,platform)).fetchone()[0]: raise ValueError('foreign review records')
-        return dict(apps=apps,reviews=reviews,checkpoints=checkpoints,integrity='ok')
+        foreign_apps=db.execute('SELECT count(*) FROM apps WHERE country IS NOT ? OR platform IS NOT ?',(country,platform)).fetchone()[0]
+        foreign_reviews=db.execute('SELECT count(*) FROM reviews WHERE country IS NOT ? OR platform IS NOT ?',(country,platform)).fetchone()[0]
+        return dict(apps=apps,reviews=reviews,checkpoints=checkpoints,integrity='ok',foreign_apps=foreign_apps,foreign_reviews=foreign_reviews)
+
+def repair_index_copy(path, destination):
+    """Only attempt index repair, never modify the original snapshot."""
+    with sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True) as db:
+        problems=[r[0] for r in db.execute('PRAGMA integrity_check')]
+    if not problems or not all(re.fullmatch(r'(?:wrong # of entries in index \S+|row \d+ missing from index \S+)',p) for p in problems):
+        raise ValueError('not a supported index-only integrity failure')
+    shutil.copy2(path,destination)
+    with sqlite3.connect(destination) as db:
+        db.execute('REINDEX')
+        db.commit()
+        if db.execute('PRAGMA integrity_check').fetchall()!=[('ok',)]:
+            raise ValueError('index repair did not restore integrity')
+    return destination
 
 def reconcile(paths,out,country,platform):
+    with tempfile.TemporaryDirectory(prefix='recovery-index-') as folder:
+        return _reconcile(paths,out,country,platform,Path(folder))
+
+def _reconcile(paths,out,country,platform,repair_dir):
     valid=[]; report=[]
     for path in map(Path,paths):
         try:
-            info=inspect(path,country,platform)
-            report.append(dict(path=str(path),valid=True,**info)); valid.append(path)
+            candidate=path
+            repaired=False
+            try:
+                info=inspect(candidate,country,platform)
+            except ValueError as exc:
+                if not str(exc).startswith('integrity_check:'): raise
+                candidate=repair_index_copy(path,repair_dir/(str(len(report))+'.sqlite'))
+                info=inspect(candidate,country,platform)
+                repaired=True
+            report.append(dict(path=str(path),valid=True,index_repaired=repaired,**info)); valid.append((path,candidate))
         except (ValueError,sqlite3.Error,OSError) as e:
             report.append(dict(path=str(path),valid=False,error=str(e)))
         print('RECOVERY candidate',json.dumps(report[-1]),flush=True)
     if not valid: raise RuntimeError('No valid matching recovery database')
     # Keep cursor chains and task states together in the newest valid artifact.
     # A cache is an additional source, not permission to replace a newer artifact.
-    base=valid[-1]
+    base,base_file=valid[-1]
     out=Path(out); out.parent.mkdir(parents=True,exist_ok=True)
     temp=out.with_suffix('.reconciled.tmp')
     if temp.exists(): temp.unlink()
     try:
-        with sqlite3.connect(base.resolve().as_uri()+'?mode=ro',uri=True) as source, sqlite3.connect(temp) as dest:
+        with sqlite3.connect(base_file.resolve().as_uri()+'?mode=ro',uri=True) as source, sqlite3.connect(temp) as dest:
             source.backup(dest)
         with sqlite3.connect(temp) as db:
             db.execute('CREATE INDEX IF NOT EXISTS recovery_error_key ON errors(stage,context,message)')
             db.commit()
-            for path in valid[:-1]:
+            for original,path in valid[:-1]:
                 db.execute('ATTACH DATABASE ? AS prior',(str(path.resolve()),))
                 try:
                     for table in ('apps','reviews'):
@@ -62,7 +90,21 @@ def reconcile(paths,out,country,platform):
                             db.execute("INSERT OR IGNORE INTO checkpoints VALUES(?,'reviews',?)",(scope,ctx))
                     db.commit()
                 finally: db.execute('DETACH DATABASE prior')
+        # Output only the requested shard; originals remain untouched.
+        with sqlite3.connect(temp) as db:
+            db.execute('DELETE FROM reviews WHERE country IS NOT ? OR platform IS NOT ?',(country,platform))
+            db.execute('DELETE FROM apps WHERE country IS NOT ? OR platform IS NOT ?',(country,platform))
+            db.execute("CREATE TEMP TABLE selected_contexts AS SELECT platform||':'||id||':'||country AS context FROM apps")
+            db.execute("DELETE FROM checkpoints WHERE (stage='reviews' AND context NOT IN (SELECT context FROM selected_contexts)) OR (stage!='reviews' AND (stage!=? OR substr(context,1,?)!=?))",(platform+' search',len(country)+1,country+':'))
+            tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            for table in ('review_pages','ios_page_signatures'):
+                if table in tables:
+                    db.execute('DELETE FROM '+table+' WHERE context NOT IN (SELECT context FROM selected_contexts)')
+            if 'task_status' in tables:
+                db.execute("DELETE FROM task_status WHERE context NOT IN (SELECT context FROM selected_contexts) AND substr(context,1,?)!=?",(len(country)+1,country+':'))
+            db.commit()
         final=inspect(temp,country,platform)
+        if final['foreign_apps'] or final['foreign_reviews']: raise ValueError('shard isolation failed')
         temp.replace(out)
     finally:
         if temp.exists(): temp.unlink()
