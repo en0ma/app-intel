@@ -97,7 +97,7 @@ def _reconcile(paths,out,country,platform,repair_dir):
             db.execute("CREATE TEMP TABLE selected_contexts AS SELECT platform||':'||id||':'||country AS context FROM apps")
             db.execute("DELETE FROM checkpoints WHERE (stage='reviews' AND context NOT IN (SELECT context FROM selected_contexts)) OR (stage!='reviews' AND (stage!=? OR substr(context,1,?)!=?))",(platform+' search',len(country)+1,country+':'))
             tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            for table in ('review_pages','ios_page_signatures'):
+            for table in ('review_pages','ios_page_signatures','ios_resume_positions','ios_retired_pages'):
                 if table in tables:
                     db.execute('DELETE FROM '+table+' WHERE context NOT IN (SELECT context FROM selected_contexts)')
             if 'task_status' in tables:
@@ -119,7 +119,7 @@ if __name__=='__main__':
     p.add_argument('paths',nargs='+')
     a=p.parse_args()
     # Source run IDs provide an explicit order. A final artifact wins ties with its cache.
-    run_ids={'29':48670760052,'34':48730028322,'37':48747113386,'42':48790312547,'52':48803585236,'57':48809998688}
+    run_ids={'29':48670760052,'34':48730028322,'37':48747113386,'42':48790312547,'52':48803585236,'57':48809998688,'58':48827396164}
     match=re.search(r'checkpoint-v11-[a-z]+-(?:ios|android)-(\d+)-',os.getenv('RECOVERY_CACHE_KEY',''))
     cache_id=int(match.group(1)) if match else 0
     def source_order(path):
