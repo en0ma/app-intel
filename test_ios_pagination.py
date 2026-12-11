@@ -1,10 +1,63 @@
 import unittest
-from ios_pagination import pagination, restore_cursor, LIMIT, UNVERIFIED
+from ios_pagination import pagination, restore_cursor, recover_page, LIMIT, UNVERIFIED, EMPTY
 
 def link(rel,page,app='123',country='us'):
     return {'attributes':{'rel':rel,'href':f'https://itunes.apple.com/{country}/rss/customerreviews/page={page}/id={app}/sortby=mostrecent/json'}}
 
+def empty(page):
+    return {'link':[link('self',page)]+[{'attributes':{'rel':rel,'href':''}} for rel in ('first','last','previous','next')]}
+
+def populated(page,last,count=7):
+    return {'entry':[{'im:rating':{'label':'5'},'id':{'label':str(i)}} for i in range(count)],
+            'link':[link('self',page),link('first',1),link('last',last),link('next',page+1)]}
+
 class ApplePagination(unittest.TestCase):
+    def test_actual_apple_last_next_contradiction(self):
+        calls=[]
+        def fetch(page):
+            calls.append(page)
+            return populated(1,1) if page==1 else empty(page)
+        feed,nxt,terminal,evidence=recover_page(fetch,1,'123','us')
+        self.assertEqual(calls,[1,2,2])
+        self.assertEqual((nxt,terminal),(None,True))
+        self.assertEqual(evidence['confirmation_requests'],2)
+        self.assertEqual(len(feed['entry']),7)
+    def test_intermediate_empty_then_valid(self):
+        calls=[]
+        def fetch(page):
+            calls.append(page)
+            return empty(1) if len(calls)==1 else populated(1,3)
+        feed,nxt,terminal,evidence=recover_page(fetch,1,'123','us')
+        self.assertEqual(calls,[1,1])
+        self.assertEqual((nxt,terminal),('2',False))
+        self.assertEqual(evidence['attempts'],2)
+    def test_empty_first_page_not_exhausted(self):
+        calls=[]
+        def fetch(page):
+            calls.append(page)
+            return empty(page)
+        _,nxt,terminal,_=recover_page(fetch,1,'123','us')
+        self.assertEqual(calls,[1,1])
+        self.assertEqual((nxt,terminal),(EMPTY,False))
+    def test_conflicting_next_contains_reviews(self):
+        _,nxt,terminal,_=recover_page(lambda page:populated(page,1 if page==1 else 3),1,'123','us')
+        self.assertEqual((nxt,terminal),('2',False))
+    def test_confirmation_intermittent_empty_not_terminal(self):
+        calls=[]
+        def fetch(page):
+            calls.append(page)
+            return populated(1,1) if page==1 else empty(2) if len(calls)==2 else populated(2,3)
+        _,nxt,terminal,_=recover_page(fetch,1,'123','us')
+        self.assertEqual(calls,[1,2,2])
+        self.assertEqual((nxt,terminal),('2',False))
+    def test_no_retry_when_budget_expired(self):
+        calls=[]
+        def fetch(page):
+            calls.append(page)
+            return populated(1,1)
+        _,nxt,terminal,_=recover_page(fetch,1,'123','us',can_retry=lambda:False)
+        self.assertEqual(calls,[1])
+        self.assertEqual((nxt,terminal),('2',False))
     def test_advertised_next(self):
         self.assertEqual(pagination({'link':[link('self',1),link('last',3),link('next',2)]},1,'123','us',True),('2',False))
     def test_last_with_self_referential_next(self):
