@@ -17,16 +17,20 @@ def metadata(feed):
             attrs=link.get('attributes',{}) if isinstance(link,dict) else {}
             if not isinstance(attrs,dict): continue
             href=attrs.get('href')
-            clean=None
+            clean=None; shape=None
             if isinstance(href,str):
                 try:
                     u=urlsplit(href)
-                    if u.hostname in ('itunes.apple.com','apps.apple.com') and not u.username and not u.password:
+                    # Capture format without following untrusted links or recording secrets.
+                    shape={'scheme':u.scheme,'host':u.hostname,'relative':not bool(u.netloc),'path_length':len(u.path),'query_keys':sorted({k for k,v in parse_qsl(u.query)}),'has_fragment':bool(u.fragment)}
+                    if not u.netloc and not u.scheme and u.path.startswith('/') and not u.path.startswith('//'):
+                        clean=u._replace(query=urlencode([(k,v) for k,v in parse_qsl(u.query) if k.lower() in ('page','id','sortby','format','l')]),fragment='').geturl()
+                    elif u.hostname in ('itunes.apple.com','apps.apple.com') and not u.username and not u.password:
                         query=urlencode([(k,v) for k,v in parse_qsl(u.query) if k.lower() in ('page','id','sortby','format','l')])
                         clean=u._replace(query=query,fragment='').geturl()
                     else: clean='[non-Apple or invalid URL]'
                 except ValueError: clean='[invalid URL]'
-            result.append({'rel':attrs.get('rel'),'href':clean})
+            result.append({'rel':attrs.get('rel'),'href':clean,'url_shape':shape})
     entries=feed.get('entry')
     cards=entries if isinstance(entries,list) else [entries] if isinstance(entries,dict) else []
     return {'feed_keys':sorted(feed),'entry_type':type(entries).__name__,'entry_count':len(cards),
