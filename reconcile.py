@@ -1,7 +1,8 @@
 """Recover a coherent checkpoint snapshot and union data from valid older snapshots."""
 import argparse
 import json
-import shutil
+import os
+import re
 import sqlite3
 from pathlib import Path
 
@@ -40,6 +41,8 @@ def reconcile(paths,out,country,platform):
         with sqlite3.connect(base.resolve().as_uri()+'?mode=ro',uri=True) as source, sqlite3.connect(temp) as dest:
             source.backup(dest)
         with sqlite3.connect(temp) as db:
+            db.execute('CREATE INDEX IF NOT EXISTS recovery_error_key ON errors(stage,context,message)')
+            db.commit()
             for path in valid[:-1]:
                 db.execute('ATTACH DATABASE ? AS prior',(str(path.resolve()),))
                 try:
@@ -73,5 +76,12 @@ if __name__=='__main__':
     p.add_argument('--out',default='results/research.sqlite')
     p.add_argument('paths',nargs='+')
     a=p.parse_args()
-    report=reconcile(a.paths,a.out,a.country,a.platform)
+    # Source run IDs provide an explicit order. A final artifact wins ties with its cache.
+    run_ids={'29':48670760052,'34':48730028322,'37':48747113386,'42':48790312547}
+    match=re.search(r'checkpoint-v11-[a-z]+-(?:ios|android)-(\d+)-',os.getenv('RECOVERY_CACHE_KEY',''))
+    cache_id=int(match.group(1)) if match else 0
+    def source_order(path):
+        name=Path(path).parent.name
+        return (cache_id,0) if name=='cache' else (run_ids.get(name,0),1)
+    report=reconcile(sorted(a.paths,key=source_order),a.out,a.country,a.platform)
     Path(a.out).with_name('recovery_report.json').write_text(json.dumps(report,indent=2))
