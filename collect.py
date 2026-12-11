@@ -13,7 +13,7 @@ db=sqlite3.connect(root/'research.sqlite')
 db.executescript("""CREATE TABLE IF NOT EXISTS apps(platform TEXT,id TEXT,country TEXT,name TEXT,rating REAL,rating_count INTEGER,installs TEXT,source TEXT,observed TEXT,PRIMARY KEY(platform,id,country)); CREATE TABLE IF NOT EXISTS reviews(platform TEXT,app_id TEXT,country TEXT,id TEXT,stars INTEGER,body TEXT,source TEXT,PRIMARY KEY(platform,app_id,country,id)); CREATE TABLE IF NOT EXISTS errors(stage TEXT,context TEXT,message TEXT);""")
 import google_play_scraper as gp
 from safe_records import normalize_apps, normalize_reviews, install_safe_parser
-from ios_pagination import pagination as ios_pagination, BLOCKED as IOS_BLOCKED, UNVERIFIED as IOS_UNVERIFIED, DUPLICATE as IOS_DUPLICATE, restore_cursor as restore_ios_cursor
+from ios_pagination import pagination as ios_pagination, BLOCKED as IOS_BLOCKED, UNVERIFIED as IOS_UNVERIFIED, DUPLICATE as IOS_DUPLICATE, restore_cursor as restore_ios_cursor, recover_page as recover_ios_page, feed_entries as ios_feed_entries
 install_safe_parser()
 import random, urllib.error, socket, logging, hashlib
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
@@ -180,12 +180,14 @@ def fetch_reviews(target):
     if platform=='ios':
         page=int(cursor or '1')
         url=f'https://itunes.apple.com/{c}/rss/customerreviews/page={page}/id={i}/sortby=mostrecent/json'
-        payload=paced(platform,get,url)
-        if not isinstance(payload,dict) or not isinstance(payload.get('feed'),dict): raise ValueError('Invalid Apple feed envelope')
-        feed=payload['feed']
-        entries=feed.get('entry',[])
-        if isinstance(entries,dict): entries=[entries]
-        if not isinstance(entries,list): raise ValueError('Unexpected Apple entries')
+        def fetch_apple(page_number):
+            request_url=f'https://itunes.apple.com/{c}/rss/customerreviews/page={page_number}/id={i}/sortby=mostrecent/json'
+            payload=paced(platform,get,request_url)
+            if not isinstance(payload,dict) or not isinstance(payload.get('feed'),dict): raise ValueError('Invalid Apple feed envelope')
+            return payload['feed']
+        feed,next_cursor,terminal,evidence=recover_ios_page(fetch_apple,page,i,c,can_retry=lambda:not expired(),pause=lambda:time.sleep(2))
+        logging.info('Apple page context=%s page=%d terminal=%s next=%s evidence=%s',ctx,page,terminal,next_cursor,json.dumps(evidence))
+        entries=ios_feed_entries(feed)
         for x in entries:
             if isinstance(x,dict) and 'im:rating' not in x and 'im:name' in x: continue
             try:
@@ -193,7 +195,9 @@ def fetch_reviews(target):
                 if not isinstance(rid,str) or not rid or not isinstance(body,str) or not 1<=stars<=5: raise ValueError()
                 rows.append((platform,i,c,rid,stars,body,url))
             except (TypeError,KeyError,ValueError,AttributeError): rejected+=1
-        next_cursor,terminal=ios_pagination(feed,page,i,c,bool(rows))
+        # Never mark a nonempty advertised last page terminal if all records were malformed.
+        if terminal and rejected and not rows:
+            terminal=False; next_cursor=IOS_UNVERIFIED
 
     else:
         if hasattr(gp,'review_page'):
@@ -214,6 +218,21 @@ if a.platform in ('ios','both') and not db.execute("SELECT 1 FROM recovery_migra
     db.execute("INSERT INTO recovery_migrations VALUES(?,?)",(scope,'ios-pagination-v2'))
     db.commit()
     logging.warning('iOS pagination migration: removed %d obsolete page checkpoints; retained all reviews',repaired)
+# Reopen only previously blocked iOS tasks once for the corrected parser.
+if a.platform in ('ios','both') and not db.execute("SELECT 1 FROM recovery_migrations WHERE scope=? AND name='ios-pagination-v3'",(scope,)).fetchone():
+    blocked_contexts=db.execute("""SELECT p.context FROM review_pages p
+        WHERE p.scope=? AND p.context LIKE 'ios:%' AND p.terminal=0
+        AND (p.next_cursor IS NULL OR p.next_cursor IN ('PAGINATION_UNVERIFIED','DUPLICATE_PAGE','PAGE_LIMIT','EMPTY_FEED_UNVERIFIED'))
+        AND p.rowid=(SELECT max(q.rowid) FROM review_pages q WHERE q.scope=p.scope AND q.context=p.context)
+        AND NOT EXISTS (SELECT 1 FROM checkpoints k WHERE k.scope=p.scope AND k.stage='reviews' AND k.context=p.context)""",(scope,)).fetchall()
+    db.execute("CREATE TABLE IF NOT EXISTS ios_retired_pages(scope TEXT,context TEXT,cursor TEXT,next_cursor TEXT,rejected INTEGER,terminal INTEGER,migration TEXT)")
+    for (ctx,) in blocked_contexts:
+        db.execute("INSERT INTO ios_retired_pages SELECT scope,context,cursor,next_cursor,rejected,terminal,'ios-pagination-v3' FROM review_pages WHERE scope=? AND context=?",(scope,ctx))
+        db.execute("DELETE FROM review_pages WHERE scope=? AND context=?",(scope,ctx))
+        db.execute("DELETE FROM ios_page_signatures WHERE scope=? AND context=?",(scope,ctx))
+    db.execute("INSERT INTO recovery_migrations VALUES(?,?)",(scope,'ios-pagination-v3'))
+    db.commit()
+    logging.warning('iOS controlled revalidation: reopened %d blocked tasks; retained reviews and archived page evidence',len(blocked_contexts))
 page_cursors={}
 for ctx,cur,nxt,terminal in db.execute("SELECT context,cursor,next_cursor,terminal FROM review_pages WHERE scope=? ORDER BY rowid",(scope,)):
     page_cursors[ctx]=restore_ios_cursor([(cur,nxt,terminal)]) if ctx.startswith('ios:') else nxt
