@@ -92,35 +92,25 @@ def install_safe_parser():
     gp.search=search
     logging.info('Installed null-safe Google Play search parser')
 
-    def reviews(app_id,lang='en',country='us',sort=None,count=100,**kwargs):
+    def review_page(app_id,lang='en',country='us',token=None,count=50):
         from urllib.request import Request
-        if sort is None: sort=gp.Sort.NEWEST
         url=Formats.Reviews.build(lang=lang,country=country)
-        result=[]; seen=set(); token=None; cursors=set()
-        while len(result)<count:
-            body=Formats.Reviews.build_body(app_id,sort.value,count-len(result),'null','null',token)
-            if isinstance(body,str): body=body.encode()
-            req=Request(url,data=body,headers={'content-type':'application/x-www-form-urlencoded'})
-            with urlopen(req,timeout=kwargs.get('timeout') or 30) as response:
-                dom=response.read().decode('utf-8')
-            items,next_token=parse_review_page(dom,Regex,token)
-            for card in items:
-                if not isinstance(card,list): continue
-                row={}
+        body=Formats.Reviews.build_body(app_id,gp.Sort.NEWEST.value,count,'null','null',token)
+        if isinstance(body,str): body=body.encode()
+        req=Request(url,data=body,headers={'content-type':'application/x-www-form-urlencoded'})
+        with urlopen(req,timeout=30) as response:
+            dom=response.read().decode('utf-8')
+        items,next_token=parse_review_page(dom,Regex,token)
+        rows=[]
+        for card in items:
+            row={}
+            if isinstance(card,list):
                 for key,spec in ElementSpecs.Review.items():
                     try: row[key]=spec.extract_content(card)
                     except (TypeError,IndexError,KeyError,AttributeError,ValueError): row[key]=None
-                rid=row.get('reviewId')
-                if isinstance(rid,str) and rid not in seen:
-                    result.append(row); seen.add(rid)
-            if not next_token: break
-            if next_token in cursors: raise ValueError('Repeated review cursor')
-            cursors.add(next_token)
-            if len(cursors)>=20: raise ValueError('Review pagination safety limit')
-            token=next_token
-            if len(seen)==0: raise ValueError('Review page has no valid IDs')
-        return result[:count],None
-    gp.reviews=reviews
+            rows.append(row)
+        return rows,next_token
+    gp.review_page=review_page
 
 def parse_review_page(dom,regex,token=None):
     import json
@@ -135,8 +125,10 @@ def parse_review_page(dom,regex,token=None):
     page=json.loads(payload)
     if not isinstance(page,list) or not page: raise ValueError('Invalid review page')
     items=page[0]
-    if items is None: items=[]
+    if items is None: raise ValueError('Null review items without explicit terminal frame')
     if not isinstance(items,list): raise ValueError('Invalid review items')
     cursor=at(page,1)
-    next_token=cursor[-1] if isinstance(cursor,list) and cursor else None
-    return items,next_token if isinstance(next_token,str) and next_token else None
+    if len(page)<2: raise ValueError('Missing cursor field')
+    if cursor is None: return items,None
+    if not isinstance(cursor,list) or not cursor or not isinstance(cursor[-1],str) or not cursor[-1]: raise ValueError('Malformed cursor')
+    return items,cursor[-1]
