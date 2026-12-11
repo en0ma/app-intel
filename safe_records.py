@@ -125,7 +125,9 @@ def parse_review_page(dom,regex,token=None):
     page=json.loads(payload)
     if not isinstance(page,list) or not page: raise ValueError('Invalid review page')
     items=page[0]
-    if items is None: raise ValueError('Null review items without explicit terminal frame')
+    if items is None:
+        if len(page)>=2 and page[1] is None: return [],None
+        raise ValueError('Null review items with missing or nonterminal cursor')
     if not isinstance(items,list): raise ValueError('Invalid review items')
     cursor=at(page,1)
     if len(page)<2: raise ValueError('Missing cursor field')
