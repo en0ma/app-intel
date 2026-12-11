@@ -62,36 +62,22 @@ jobs:
           name: recovery-${{ matrix.country }}-${{ matrix.platform }}
           path: recovery-input/42
       - uses: actions/cache/restore@v5
+        id: recovery-cache
         with:
           path: results/research.sqlite
           key: checkpoint-v11-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             checkpoint-v11-${{ matrix.country }}-${{ matrix.platform }}-
       - name: Reconcile validated snapshots
+        env:
+          RECOVERY_CACHE_KEY: ${{ steps.recovery-cache.outputs.cache-matched-key }}
         run: |
           mkdir -p results recovery-input/cache
           if test -f results/research.sqlite; then mv results/research.sqlite recovery-input/cache/research.sqlite; fi
           python reconcile.py --country ${{ matrix.country }} --platform ${{ matrix.platform }} recovery-input/cache/research.sqlite recovery-input/29/research.sqlite recovery-input/34/research.sqlite recovery-input/37/research.sqlite recovery-input/42/research.sqlite
           rm -f results/complete.flag results/status.json results/recovery_blocked.flag
-      - name: Check existing platform coverage
-        run: |
-          python - <<'PY'
-          import sqlite3, json, hashlib, pathlib, re
-          source=pathlib.Path('collect.py').read_text()
-          terms=re.search(r"p.add_argument\('--terms',default='([^']+)'\)",source).group(1)
-          scope=hashlib.sha256(json.dumps([20,50,terms]).encode()).hexdigest()
-          country='${{ matrix.country }}'; platform='${{ matrix.platform }}'
-          d=sqlite3.connect('results/research.sqlite')
-          searches=all(d.execute('SELECT 1 FROM checkpoints WHERE scope=? AND stage=? AND context=?',(scope,platform+' search',country+':'+t)).fetchone() for t in terms.split(','))
-          apps=d.execute('SELECT count(*) FROM apps WHERE country=? AND platform=?',(country,platform)).fetchone()[0]
-          reviews=d.execute('SELECT count(*) FROM reviews WHERE country=? AND platform=?',(country,platform)).fetchone()[0]
-          pending=d.execute("SELECT count(*) FROM apps a WHERE country=? AND platform=? AND NOT EXISTS (SELECT 1 FROM checkpoints k WHERE k.scope=? AND k.stage='reviews' AND k.context=a.platform||':'||a.id||':'||a.country)",(country,platform,scope)).fetchone()[0]
-          if False and searches and apps and reviews and not pending and not d.execute("SELECT 1 FROM apps a WHERE country=? AND platform=? AND (SELECT count(*) FROM reviews r WHERE r.platform=a.platform AND r.app_id=a.id AND r.country=a.country)<50 LIMIT 1",(country,platform)).fetchone():
-              pathlib.Path('results/complete.flag').touch()
-              pathlib.Path('results/status.json').write_text(json.dumps({'status':'complete','country':country,'platform':platform,'reused':True}))
-              print('Existing platform checkpoint complete; no store requests needed')
-          else: print(f'Resuming {country}/{platform}: pending reviews={pending}, discovery complete={searches}')
-          PY
+      - name: Inspect live Apple feed metadata
+        run: python -u probe_ios.py --country ${{ matrix.country }} --limit 5
       - name: Collect slice 1
         if: ${{ success() && hashFiles('results/complete.flag') == '' && hashFiles('results/recovery_blocked.flag') == '' }}
         run: |
@@ -322,36 +308,20 @@ jobs:
           name: recovery-${{ matrix.country }}-${{ matrix.platform }}
           path: recovery-input/42
       - uses: actions/cache/restore@v5
+        id: recovery-cache
         with:
           path: results/research.sqlite
           key: checkpoint-v11-${{ matrix.country }}-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             checkpoint-v11-${{ matrix.country }}-${{ matrix.platform }}-
       - name: Reconcile validated snapshots
+        env:
+          RECOVERY_CACHE_KEY: ${{ steps.recovery-cache.outputs.cache-matched-key }}
         run: |
           mkdir -p results recovery-input/cache
           if test -f results/research.sqlite; then mv results/research.sqlite recovery-input/cache/research.sqlite; fi
           python reconcile.py --country ${{ matrix.country }} --platform ${{ matrix.platform }} recovery-input/cache/research.sqlite recovery-input/29/research.sqlite recovery-input/34/research.sqlite recovery-input/37/research.sqlite recovery-input/42/research.sqlite
           rm -f results/complete.flag results/status.json results/recovery_blocked.flag
-      - name: Check existing platform coverage
-        run: |
-          python - <<'PY'
-          import sqlite3, json, hashlib, pathlib, re
-          source=pathlib.Path('collect.py').read_text()
-          terms=re.search(r"p.add_argument\('--terms',default='([^']+)'\)",source).group(1)
-          scope=hashlib.sha256(json.dumps([20,50,terms]).encode()).hexdigest()
-          country='${{ matrix.country }}'; platform='${{ matrix.platform }}'
-          d=sqlite3.connect('results/research.sqlite')
-          searches=all(d.execute('SELECT 1 FROM checkpoints WHERE scope=? AND stage=? AND context=?',(scope,platform+' search',country+':'+t)).fetchone() for t in terms.split(','))
-          apps=d.execute('SELECT count(*) FROM apps WHERE country=? AND platform=?',(country,platform)).fetchone()[0]
-          reviews=d.execute('SELECT count(*) FROM reviews WHERE country=? AND platform=?',(country,platform)).fetchone()[0]
-          pending=d.execute("SELECT count(*) FROM apps a WHERE country=? AND platform=? AND NOT EXISTS (SELECT 1 FROM checkpoints k WHERE k.scope=? AND k.stage='reviews' AND k.context=a.platform||':'||a.id||':'||a.country)",(country,platform,scope)).fetchone()[0]
-          if False and searches and apps and reviews and not pending and not d.execute("SELECT 1 FROM apps a WHERE country=? AND platform=? AND (SELECT count(*) FROM reviews r WHERE r.platform=a.platform AND r.app_id=a.id AND r.country=a.country)<50 LIMIT 1",(country,platform)).fetchone():
-              pathlib.Path('results/complete.flag').touch()
-              pathlib.Path('results/status.json').write_text(json.dumps({'status':'complete','country':country,'platform':platform,'reused':True}))
-              print('Existing platform checkpoint complete; no store requests needed')
-          else: print(f'Resuming {country}/{platform}: pending reviews={pending}, discovery complete={searches}')
-          PY
       - name: Collect slice 1
         if: ${{ success() && hashFiles('results/complete.flag') == '' }}
         run: |
