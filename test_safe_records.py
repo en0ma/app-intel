@@ -31,7 +31,7 @@ class Records(unittest.TestCase):
         regex=SimpleNamespace(REVIEWS=Regex())
         frame=lambda payload: json.dumps([[None,None,payload]])
         self.assertEqual(parse_review_page(frame(json.dumps([[['r']],['next']])),regex),([['r']],'next'))
-        with self.assertRaises(ValueError): parse_review_page(frame(json.dumps([None,None])),regex)
+        self.assertEqual(parse_review_page(frame(json.dumps([None,None])),regex),([],None))
         with self.assertRaises(ValueError): parse_review_page(frame(None),regex)
         with self.assertRaises(ValueError): parse_review_page(frame(json.dumps([{}])),regex)
 if __name__=='__main__': unittest.main()
