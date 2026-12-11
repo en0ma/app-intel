@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 180
     strategy:
       fail-fast: false
-      max-parallel: 6
+      max-parallel: 1
       matrix:
         country: [us, gb, de, fr, ca, au, in, br, jp, kr, ng, za]
         platform: [ios]
@@ -86,6 +86,14 @@ jobs:
           run-id: 48827396164
           name: recovery-${{ matrix.country }}-${{ matrix.platform }}
           path: recovery-input/58
+      - name: Recover run 59 shard
+        uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48866498009
+          name: recovery-${{ matrix.country }}-${{ matrix.platform }}
+          path: recovery-input/59
       - uses: actions/cache/restore@v5
         id: recovery-cache
         with:
@@ -99,14 +107,14 @@ jobs:
         run: |
           mkdir -p results recovery-input/cache
           if test -f results/research.sqlite; then mv results/research.sqlite recovery-input/cache/research.sqlite; fi
-          python reconcile.py --country ${{ matrix.country }} --platform ${{ matrix.platform }} recovery-input/cache/research.sqlite recovery-input/29/research.sqlite recovery-input/34/research.sqlite recovery-input/37/research.sqlite recovery-input/42/research.sqlite recovery-input/52/research.sqlite recovery-input/57/research.sqlite recovery-input/58/research.sqlite
+          python reconcile.py --country ${{ matrix.country }} --platform ${{ matrix.platform }} recovery-input/cache/research.sqlite recovery-input/29/research.sqlite recovery-input/34/research.sqlite recovery-input/37/research.sqlite recovery-input/42/research.sqlite recovery-input/52/research.sqlite recovery-input/57/research.sqlite recovery-input/58/research.sqlite recovery-input/59/research.sqlite
           rm -f results/complete.flag results/status.json results/recovery_blocked.flag
       - name: Collect slice 1
         if: ${{ success() && hashFiles('results/complete.flag') == '' && hashFiles('results/recovery_blocked.flag') == '' }}
         run: |
           rm -f results/status.json
           set +e
-          STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          IOS_SLICE_INDEX=1 IOS_WEB_MAX_REQUESTS=30 STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -122,7 +130,7 @@ jobs:
         run: |
           rm -f results/status.json
           set +e
-          STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          IOS_SLICE_INDEX=2 IOS_WEB_MAX_REQUESTS=30 STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -138,7 +146,7 @@ jobs:
         run: |
           rm -f results/status.json
           set +e
-          STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          IOS_SLICE_INDEX=3 IOS_WEB_MAX_REQUESTS=30 STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -154,7 +162,7 @@ jobs:
         run: |
           rm -f results/status.json
           set +e
-          STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          IOS_SLICE_INDEX=4 IOS_WEB_MAX_REQUESTS=30 STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -170,7 +178,7 @@ jobs:
         run: |
           rm -f results/status.json
           set +e
-          STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          IOS_SLICE_INDEX=5 IOS_WEB_MAX_REQUESTS=30 STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -186,7 +194,7 @@ jobs:
         run: |
           rm -f results/status.json
           set +e
-          STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          IOS_SLICE_INDEX=6 IOS_WEB_MAX_REQUESTS=30 STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -202,7 +210,7 @@ jobs:
         run: |
           rm -f results/status.json
           set +e
-          STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          IOS_SLICE_INDEX=7 IOS_WEB_MAX_REQUESTS=30 STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -218,7 +226,7 @@ jobs:
         run: |
           rm -f results/status.json
           set +e
-          STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          IOS_SLICE_INDEX=8 IOS_WEB_MAX_REQUESTS=30 STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -234,7 +242,7 @@ jobs:
         run: |
           rm -f results/status.json
           set +e
-          STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          IOS_SLICE_INDEX=9 IOS_WEB_MAX_REQUESTS=30 STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -250,7 +258,7 @@ jobs:
         run: |
           rm -f results/status.json
           set +e
-          STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
+          IOS_SLICE_INDEX=10 IOS_WEB_MAX_REQUESTS=30 STRICT_COVERAGE=1 COLLECTION_BUDGET_SECONDS=900 REVIEW_WORKERS=1 ANDROID_SEARCH_INTERVAL=8 python -u collect.py --countries ${{ matrix.country }} --platform ${{ matrix.platform }} --limit 20 --reviews 50
           rc=$?
           set -e
           if [ "$rc" = 0 ]; then touch results/complete.flag
@@ -355,6 +363,14 @@ jobs:
           run-id: 48827396164
           name: recovery-${{ matrix.country }}-${{ matrix.platform }}
           path: recovery-input/58
+      - name: Recover run 59 shard
+        uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48866498009
+          name: recovery-${{ matrix.country }}-${{ matrix.platform }}
+          path: recovery-input/59
       - uses: actions/cache/restore@v5
         id: recovery-cache
         with:
@@ -368,7 +384,7 @@ jobs:
         run: |
           mkdir -p results recovery-input/cache
           if test -f results/research.sqlite; then mv results/research.sqlite recovery-input/cache/research.sqlite; fi
-          python reconcile.py --country ${{ matrix.country }} --platform ${{ matrix.platform }} recovery-input/cache/research.sqlite recovery-input/29/research.sqlite recovery-input/34/research.sqlite recovery-input/37/research.sqlite recovery-input/42/research.sqlite recovery-input/52/research.sqlite recovery-input/57/research.sqlite recovery-input/58/research.sqlite
+          python reconcile.py --country ${{ matrix.country }} --platform ${{ matrix.platform }} recovery-input/cache/research.sqlite recovery-input/29/research.sqlite recovery-input/34/research.sqlite recovery-input/37/research.sqlite recovery-input/42/research.sqlite recovery-input/52/research.sqlite recovery-input/57/research.sqlite recovery-input/58/research.sqlite recovery-input/59/research.sqlite
           rm -f results/complete.flag results/status.json results/recovery_blocked.flag
       - name: Collect slice 1
         if: ${{ success() && hashFiles('results/complete.flag') == '' }}

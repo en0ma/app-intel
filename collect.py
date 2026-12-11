@@ -15,7 +15,7 @@ import google_play_scraper as gp
 from safe_records import normalize_apps, normalize_reviews, install_safe_parser
 from ios_pagination import pagination as ios_pagination, BLOCKED as IOS_BLOCKED, UNVERIFIED as IOS_UNVERIFIED, DUPLICATE as IOS_DUPLICATE, restore_cursor as restore_ios_cursor, recover_page as recover_ios_page, feed_entries as ios_feed_entries
 from ios_sources import rss_urls, web_url, parse_web_page
-from ios_recovery import init_rate, check_rate, record_limit, prepare_positions, SourceBlocked
+from ios_recovery import init_rate, check_rate, record_limit, prepare_positions, SourceBlocked, reserve_web, remember_missing, next_due
 if a.platform in ('ios','both'): init_rate(db)
 install_safe_parser()
 import random, urllib.error, socket, logging, hashlib
@@ -175,10 +175,19 @@ def paced(platform,fn,*args,**kwargs):
             logging.warning('Rate backoff platform=%s interval=%.1f',platform,interval[platform])
         raise
 # Source-specific durable rate limits, shared across collection slices.
+ios_run_id=os.getenv('GITHUB_RUN_ID','local')+':'+os.getenv('GITHUB_RUN_ATTEMPT','1')
+ios_web_cap=max(1,min(30,int(os.getenv('IOS_WEB_MAX_REQUESTS','30'))))
 def apple_request(country,source,fn,url):
     check_rate(root/'research.sqlite',country,source)
+    def guarded(address):
+        check_rate(root/'research.sqlite',country,source)
+        if source=='web':
+            delay=reserve_web(root/'research.sqlite',country,ios_run_id,address,ios_web_cap,12)
+            if delay: time.sleep(delay)
+            check_rate(root/'research.sqlite',country,source)
+        return fn(address)
     try:
-        return paced('ios',fn,url)
+        return paced('ios',guarded,url)
     except Exception as exc:
         code=status_code(exc)
         if code in (401,403,429):
@@ -198,7 +207,6 @@ def website_page(target,cursor,offset):
     if expired(): return [],cursor,'WEB_RATE_DEFERRED',0,False
     url=web_url(c,i,offset)
     try:
-        time.sleep(1.5)
         payload=apple_request(c,'web',fetch_web_reviews,url)
         records,nxt,terminal,rejected=parse_web_page(payload,c,i,offset)
         logging.warning('Apple website fallback context=%s offset=%d rows=%d next=%s terminal=%s',':'.join(target[:3]),offset,len(records),nxt,terminal)
@@ -208,6 +216,7 @@ def website_page(target,cursor,offset):
     except Exception as exc:
         code=status_code(exc)
         logging.warning('Apple website fallback unavailable context=%s http=%s type=%s',':'.join(target[:3]),code,type(exc).__name__)
+        if code==404: remember_missing(root/'research.sqlite',url)
         return [],cursor,'WEB_NOT_FOUND' if code==404 else 'WEB_SOURCE_UNAVAILABLE',0,False
 
 def fetch_reviews(target):
@@ -272,7 +281,7 @@ db.execute("CREATE TABLE IF NOT EXISTS recovery_migrations(scope TEXT,name TEXT,
 db.execute("CREATE TABLE IF NOT EXISTS ios_page_signatures(scope TEXT,context TEXT,signature TEXT,PRIMARY KEY(scope,context,signature))")
 retry_positions={}
 if a.platform in ('ios','both'):
-    reopened=prepare_positions(db,scope,os.getenv('GITHUB_RUN_ID','local'))
+    reopened=prepare_positions(db,scope,ios_run_id,ios_web_cap)
     retry_positions={ctx:cursor or None for ctx,cursor in db.execute("SELECT context,cursor FROM ios_resume_positions WHERE scope=?",(scope,))}
     logging.warning('Apple cursor-preserving recovery: reopened %d tasks, pending overrides=%d',reopened,len(retry_positions))
 page_cursors={}
@@ -292,6 +301,24 @@ for t in targets:
         db.execute('INSERT OR REPLACE INTO task_status VALUES(?,?,?,?)',(scope,ctx,'COMPLETE','Existing target met'))
         mark('reviews',ctx)
 pending=[t for t in targets if not done('reviews',':'.join(t[:3])) and not (t[0]=='ios' and page_cursors.get(':'.join(t[:3])) in IOS_BLOCKED)]
+# If no runnable tasks remain, wait only within the existing slice budget.
+# A future slice can resume once the persisted cooldown expires.
+if a.platform=='ios' and not pending:
+    due=next_due(db,scope,ios_run_id,ios_web_cap)
+    remaining=int(os.getenv('COLLECTION_BUDGET_SECONDS','2400'))-(time.monotonic()-started)
+    if due is not None and remaining>10:
+        delay=max(0,due-time.time())
+        sleep_for=min(delay,max(0,remaining-8))
+        if sleep_for>0:
+            logging.warning('Apple scheduler waiting %.0fs for persisted cooldown',sleep_for)
+            db.commit()
+            time.sleep(sleep_for)
+        if not expired():
+            reopened=prepare_positions(db,scope,ios_run_id,ios_web_cap)
+            retry_positions={ctx:cursor or None for ctx,cursor in db.execute("SELECT context,cursor FROM ios_resume_positions WHERE scope=?",(scope,))}
+            page_cursors.update(retry_positions)
+            pending=[t for t in targets if not done('reviews',':'.join(t[:3])) and page_cursors.get(':'.join(t[:3])) not in IOS_BLOCKED]
+            logging.warning('Apple cooldown scheduler reopened %d tasks',reopened)
 logging.warning('Recovery startup platform=%s targets=%d actionable=%d blocked_ios=%d',a.platform,len(targets),len(pending),sum(t[0]=='ios' and page_cursors.get(':'.join(t[:3])) in IOS_BLOCKED for t in targets))
 if a.platform!='ios' and time.time()<android_blocked_until:
     try: wait_android()
@@ -392,8 +419,14 @@ missing_reviews=[ ':'.join(t[:3]) for t in targets if not done('reviews',':'.joi
 status='partial' if not ok or missing_searches or missing_reviews else 'complete'
 blocked_ios=[ctx for ctx in missing_reviews if ctx.startswith('ios:') and page_cursors.get(ctx) in IOS_BLOCKED]
 if a.platform=='ios' and missing_reviews and not missing_searches and len(blocked_ios)==len(missing_reviews):
-    (root/'recovery_blocked.flag').touch()
-    logging.warning('Remaining %d iOS tasks require pagination evidence; no repeat requests this run',len(blocked_ios))
+    due=next_due(db,scope,ios_run_id,ios_web_cap)
+    remaining_slices=max(0,10-int(os.getenv('IOS_SLICE_INDEX','10')))
+    # Keep the workflow alive only for a cooldown expiring within its fixed budget.
+    if due is not None and remaining_slices and due<=time.time()+remaining_slices*int(os.getenv('COLLECTION_BUDGET_SECONDS','900')):
+        logging.warning('Apple deferred tasks eligible at %s; subsequent slices may resume',datetime.fromtimestamp(due,timezone.utc).isoformat())
+    else:
+        (root/'recovery_blocked.flag').touch()
+        logging.warning('Remaining %d iOS tasks blocked; no eligible retry within remaining workflow budget',len(blocked_ios))
 (root/'coverage.json').write_text(json.dumps({'missing_searches':missing_searches,'missing_reviews':missing_reviews,'blocked_ios':blocked_ios,'historical_errors':initial_errors,'current_errors':db.execute('SELECT count(*) FROM errors').fetchone()[0]-initial_errors,'rejected_records':db.execute('SELECT coalesce(sum(rejected),0) FROM review_pages WHERE scope=?',(scope,)).fetchone()[0],'task_status':db.execute('SELECT context,status,detail FROM task_status WHERE scope=?',(scope,)).fetchall()},indent=2))
 logging.info('coverage status=%s missing_searches=%d missing_reviews=%d historical_errors=%d',status,len(missing_searches),len(missing_reviews),initial_errors)
 (root/'status.json').write_text(json.dumps({'status':status,'platform':a.platform,'country':a.countries,'unfinished_attempts':failed_tasks}))
