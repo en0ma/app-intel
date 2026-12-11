@@ -56,7 +56,7 @@ class Recovery(unittest.TestCase):
                 self.assertEqual(db.execute('SELECT count(*) FROM task_status').fetchone()[0],0)
             with sqlite3.connect(path) as db:
                 self.assertEqual(db.execute('SELECT count(*) FROM apps').fetchone()[0],3)
-    def test_index_only_repair(self):
+    def test_unsupported_collation_repair(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder); path=root/'broken.sqlite'; out=root/'out.sqlite'
             fixture(path,['a'])
@@ -68,6 +68,22 @@ class Recovery(unittest.TestCase):
             with self.assertRaises((ValueError,sqlite3.Error)):
                 repair_index_copy(path,out)
             self.assertTrue(path.exists())
+    def test_repair_recovers_index_without_mutating_source(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder); path=root/'broken.sqlite'; out=root/'out.sqlite'
+            fixture(path,['a','b','c','d'])
+            with sqlite3.connect(path) as db:
+                db.create_collation('NOCASE',lambda a,b:(b>a)-(b<a))
+                db.execute('CREATE INDEX inconsistent_order ON reviews(id COLLATE NOCASE)')
+            before=path.read_bytes()
+            with sqlite3.connect(path) as db:
+                self.assertNotEqual(db.execute('PRAGMA integrity_check').fetchall(),[('ok',)])
+            report=reconcile([path],out,'us','ios')
+            self.assertEqual(report['reviews'],4)
+            self.assertTrue(report['candidates'][0]['index_repaired'])
+            self.assertEqual(path.read_bytes(),before)
+            with sqlite3.connect(out) as db:
+                self.assertEqual(db.execute('PRAGMA integrity_check').fetchall(),[('ok',)])
     def test_terminal_history(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder); old=root/'old.sqlite'; new=root/'new.sqlite'; out=root/'out.sqlite'
