@@ -13,7 +13,7 @@ db=sqlite3.connect(root/'research.sqlite')
 db.executescript("""CREATE TABLE IF NOT EXISTS apps(platform TEXT,id TEXT,country TEXT,name TEXT,rating REAL,rating_count INTEGER,installs TEXT,source TEXT,observed TEXT,PRIMARY KEY(platform,id,country)); CREATE TABLE IF NOT EXISTS reviews(platform TEXT,app_id TEXT,country TEXT,id TEXT,stars INTEGER,body TEXT,source TEXT,PRIMARY KEY(platform,app_id,country,id)); CREATE TABLE IF NOT EXISTS errors(stage TEXT,context TEXT,message TEXT);""")
 import google_play_scraper as gp
 from safe_records import normalize_apps, normalize_reviews, install_safe_parser
-from ios_pagination import pagination as ios_pagination, BLOCKED as IOS_BLOCKED, UNVERIFIED as IOS_UNVERIFIED, DUPLICATE as IOS_DUPLICATE
+from ios_pagination import pagination as ios_pagination, BLOCKED as IOS_BLOCKED, UNVERIFIED as IOS_UNVERIFIED, DUPLICATE as IOS_DUPLICATE, restore_cursor as restore_ios_cursor
 install_safe_parser()
 import random, urllib.error, socket, logging, hashlib
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
@@ -215,8 +215,8 @@ if a.platform in ('ios','both') and not db.execute("SELECT 1 FROM recovery_migra
     db.commit()
     logging.warning('iOS pagination migration: removed %d obsolete page checkpoints; retained all reviews',repaired)
 page_cursors={}
-for ctx,nxt in db.execute("SELECT context,next_cursor FROM review_pages WHERE scope=? ORDER BY rowid",(scope,)):
-    page_cursors[ctx]=nxt
+for ctx,cur,nxt,terminal in db.execute("SELECT context,cursor,next_cursor,terminal FROM review_pages WHERE scope=? ORDER BY rowid",(scope,)):
+    page_cursors[ctx]=restore_ios_cursor([(cur,nxt,terminal)]) if ctx.startswith('ios:') else nxt
 # Repair terminal checkpoints from persisted evidence, without fetching again.
 for ctx,terminal,bad in db.execute("SELECT context, max(terminal), sum(rejected) FROM review_pages WHERE scope=? GROUP BY context",(scope,)).fetchall():
     if terminal and not done('reviews',ctx):
@@ -259,7 +259,7 @@ with ThreadPoolExecutor(max_workers=workers) as pool:
             try:
                 rows,cursor,next_cursor,rejected,terminal=future.result()
                 key=cursor or ''
-                repeated=next_cursor is not None and next_cursor not in IOS_BLOCKED and (next_cursor==cursor or db.execute('SELECT 1 FROM review_pages WHERE scope=? AND context=? AND cursor=?',(scope,ctx,next_cursor)).fetchone())
+                repeated=next_cursor is not None and (t[0]!='ios' or next_cursor not in IOS_BLOCKED) and (next_cursor==cursor or db.execute('SELECT 1 FROM review_pages WHERE scope=? AND context=? AND cursor=?',(scope,ctx,next_cursor)).fetchone())
                 if repeated:
                     if t[0]=='ios': next_cursor=IOS_UNVERIFIED
                     else: raise ValueError('Repeated review cursor')
