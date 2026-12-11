@@ -20,7 +20,7 @@ started=time.monotonic()
 scope=hashlib.sha256(json.dumps([a.limit,a.reviews,a.terms]).encode()).hexdigest()
 db.execute('CREATE TABLE IF NOT EXISTS checkpoints(scope TEXT,stage TEXT,context TEXT,PRIMARY KEY(scope,stage,context))')
 db.execute("CREATE TABLE IF NOT EXISTS task_status(scope TEXT,context TEXT,status TEXT,detail TEXT,PRIMARY KEY(scope,context))")
-if os.getenv('STRICT_COVERAGE','0')=='1': db.execute("DELETE FROM checkpoints WHERE scope=? AND stage='reviews' AND context IN (SELECT a.platform||':'||a.id||':'||a.country FROM apps a WHERE (SELECT count(*) FROM reviews r WHERE r.platform=a.platform AND r.app_id=a.id AND r.country=a.country)<? AND NOT EXISTS (SELECT 1 FROM task_status s WHERE s.scope=? AND s.context=a.platform||':'||a.id||':'||a.country AND s.status='EXHAUSTED'))",(scope,a.reviews,scope))
+if os.getenv('STRICT_COVERAGE','0')=='1': db.execute("DELETE FROM checkpoints WHERE scope=? AND stage='reviews' AND context IN (SELECT a.platform||':'||a.id||':'||a.country FROM apps a WHERE (SELECT count(*) FROM reviews r WHERE r.platform=a.platform AND r.app_id=a.id AND r.country=a.country)<? AND NOT EXISTS (SELECT 1 FROM task_status s WHERE s.scope=? AND s.context=a.platform||':'||a.id||':'||a.country AND s.status IN ('EXHAUSTED','EXHAUSTED_WITH_REJECTIONS')))",(scope,a.reviews,scope))
 db.execute("CREATE TABLE IF NOT EXISTS review_pages(scope TEXT,context TEXT,cursor TEXT,next_cursor TEXT,rejected INTEGER,terminal INTEGER,PRIMARY KEY(scope,context,cursor))")
 db.commit()
 initial_errors=db.execute('SELECT count(*) FROM errors').fetchone()[0]
@@ -213,6 +213,18 @@ def fetch_reviews(target):
 page_cursors={}
 for ctx,nxt in db.execute("SELECT context,next_cursor FROM review_pages WHERE scope=? ORDER BY rowid",(scope,)):
     page_cursors[ctx]=nxt
+# Repair terminal checkpoints from persisted evidence, without fetching again.
+for ctx,terminal,bad in db.execute("SELECT context, max(terminal), sum(rejected) FROM review_pages WHERE scope=? GROUP BY context",(scope,)).fetchall():
+    if terminal and not done('reviews',ctx):
+        state='EXHAUSTED_WITH_REJECTIONS' if bad else 'EXHAUSTED'
+        db.execute('INSERT OR REPLACE INTO task_status VALUES(?,?,?,?)',(scope,ctx,state,f'Persisted terminal page; rejected={bad}'))
+        mark('reviews',ctx)
+# Previously collected full targets need no network requests.
+for t in targets:
+    ctx=':'.join(t[:3])
+    if not done('reviews',ctx) and db.execute('SELECT count(*) FROM reviews WHERE platform=? AND app_id=? AND country=?',t[:3]).fetchone()[0]>=a.reviews:
+        db.execute('INSERT OR REPLACE INTO task_status VALUES(?,?,?,?)',(scope,ctx,'COMPLETE','Existing target met'))
+        mark('reviews',ctx)
 pending=[t for t in targets if not done('reviews',':'.join(t[:3]))]
 if a.platform!='ios' and time.time()<android_blocked_until:
     try: wait_android()
@@ -249,12 +261,12 @@ with ThreadPoolExecutor(max_workers=workers) as pool:
                 db.execute('INSERT OR REPLACE INTO review_pages VALUES(?,?,?,?,?,?)',(scope,ctx,key,next_cursor,rejected,int(terminal)))
                 page_cursors[ctx]=next_cursor
                 bad=db.execute('SELECT coalesce(sum(rejected),0) FROM review_pages WHERE scope=? AND context=?',(scope,ctx)).fetchone()[0]
-                state='COMPLETE' if count>=a.reviews else ('EXHAUSTED' if terminal and not bad else ('EMPTY_UNVERIFIED' if count==0 else 'PARTIAL'))
+                state='COMPLETE' if count>=a.reviews else ('EXHAUSTED_WITH_REJECTIONS' if terminal and bad else ('EXHAUSTED' if terminal else ('EMPTY_UNVERIFIED' if count==0 else 'PARTIAL')))
                 if state=='PARTIAL' and next_cursor is not None and not expired(): queue.append(t)
                 if state=='EMPTY_UNVERIFIED' and next_cursor is not None and not expired(): queue.append(t)
                 if terminal and bad: logging.warning('Terminal feed contains rejected records context=%s rejected=%d',ctx,bad)
                 db.execute('INSERT OR REPLACE INTO task_status VALUES(?,?,?,?)',(scope,ctx,state,f'{count}/{a.reviews} unique reviews'))
-                if state in ('COMPLETE','EXHAUSTED') or os.getenv('STRICT_COVERAGE','0')!='1': mark('reviews',ctx)
+                if state in ('COMPLETE','EXHAUSTED','EXHAUSTED_WITH_REJECTIONS') or os.getenv('STRICT_COVERAGE','0')!='1': mark('reviews',ctx)
                 else:
                     failed_tasks+=1
                     logging.warning('coverage=%s context=%s count=%d target=%d',state,ctx,count,a.reviews)
