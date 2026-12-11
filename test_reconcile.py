@@ -2,7 +2,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from reconcile import reconcile
+from reconcile import reconcile, repair_index_copy
 
 def fixture(path, ids, country='us'):
     with sqlite3.connect(path) as db:
@@ -34,6 +34,40 @@ class Recovery(unittest.TestCase):
             root=Path(folder); path=root/'foreign.sqlite'
             fixture(path,['a'],'gb')
             with self.assertRaises(RuntimeError): reconcile([path],root/'out.sqlite','us','ios')
+    def test_mixed_snapshot_extracts_requested_shard(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder); path=root/'mixed.sqlite'; out=root/'out.sqlite'
+            fixture(path,['a','b'])
+            with sqlite3.connect(path) as db:
+                db.execute("INSERT INTO apps VALUES('android','b','us')")
+                db.execute("INSERT INTO apps VALUES('ios','c','gb')")
+                db.execute("INSERT INTO reviews VALUES('android','b','us','x')")
+                db.execute("INSERT INTO reviews VALUES('ios','c','gb','y')")
+                db.execute("INSERT INTO checkpoints VALUES('s','android search','us:test')")
+                db.execute("INSERT INTO checkpoints VALUES('s','reviews','android:b:us')")
+                db.execute("INSERT INTO task_status VALUES('s','android:b:us','COMPLETE','foreign')")
+            report=reconcile([path],out,'us','ios')
+            self.assertEqual(report['reviews'],2)
+            self.assertEqual(report['candidates'][0]['foreign_apps'],2)
+            self.assertEqual(report['foreign_apps'],0)
+            with sqlite3.connect(out) as db:
+                self.assertEqual(db.execute('SELECT count(*) FROM apps').fetchone()[0],1)
+                self.assertEqual(db.execute('SELECT count(*) FROM checkpoints').fetchone()[0],1)
+                self.assertEqual(db.execute('SELECT count(*) FROM task_status').fetchone()[0],0)
+            with sqlite3.connect(path) as db:
+                self.assertEqual(db.execute('SELECT count(*) FROM apps').fetchone()[0],3)
+    def test_index_only_repair(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder); path=root/'broken.sqlite'; out=root/'out.sqlite'
+            fixture(path,['a'])
+            # Override a collation to create a genuine inconsistent index ordering.
+            with sqlite3.connect(path) as db:
+                db.create_collation('BINARY_TEST', lambda a,b: (b>a)-(b<a))
+                db.execute('CREATE INDEX bad_order ON reviews(id COLLATE BINARY_TEST)')
+            # Unsupported corruption or unknown collations must not be accepted.
+            with self.assertRaises((ValueError,sqlite3.Error)):
+                repair_index_copy(path,out)
+            self.assertTrue(path.exists())
     def test_terminal_history(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder); old=root/'old.sqlite'; new=root/'new.sqlite'; out=root/'out.sqlite'
