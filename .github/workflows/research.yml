@@ -61,6 +61,14 @@ jobs:
           run-id: 48790312547
           name: recovery-${{ matrix.country }}-${{ matrix.platform }}
           path: recovery-input/42
+      - name: Recover run 52 shard
+        uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48803585236
+          name: recovery-${{ matrix.country }}-${{ matrix.platform }}
+          path: recovery-input/52
       - uses: actions/cache/restore@v5
         id: recovery-cache
         with:
@@ -74,7 +82,7 @@ jobs:
         run: |
           mkdir -p results recovery-input/cache
           if test -f results/research.sqlite; then mv results/research.sqlite recovery-input/cache/research.sqlite; fi
-          python reconcile.py --country ${{ matrix.country }} --platform ${{ matrix.platform }} recovery-input/cache/research.sqlite recovery-input/29/research.sqlite recovery-input/34/research.sqlite recovery-input/37/research.sqlite recovery-input/42/research.sqlite
+          python reconcile.py --country ${{ matrix.country }} --platform ${{ matrix.platform }} recovery-input/cache/research.sqlite recovery-input/29/research.sqlite recovery-input/34/research.sqlite recovery-input/37/research.sqlite recovery-input/42/research.sqlite recovery-input/52/research.sqlite
           rm -f results/complete.flag results/status.json results/recovery_blocked.flag
       - name: Inspect live Apple feed metadata
         run: python -u probe_ios.py --country ${{ matrix.country }} --limit 5
@@ -307,6 +315,14 @@ jobs:
           run-id: 48790312547
           name: recovery-${{ matrix.country }}-${{ matrix.platform }}
           path: recovery-input/42
+      - name: Recover run 52 shard
+        uses: actions/download-artifact@v7
+        continue-on-error: true
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48803585236
+          name: recovery-${{ matrix.country }}-${{ matrix.platform }}
+          path: recovery-input/52
       - uses: actions/cache/restore@v5
         id: recovery-cache
         with:
@@ -320,7 +336,7 @@ jobs:
         run: |
           mkdir -p results recovery-input/cache
           if test -f results/research.sqlite; then mv results/research.sqlite recovery-input/cache/research.sqlite; fi
-          python reconcile.py --country ${{ matrix.country }} --platform ${{ matrix.platform }} recovery-input/cache/research.sqlite recovery-input/29/research.sqlite recovery-input/34/research.sqlite recovery-input/37/research.sqlite recovery-input/42/research.sqlite
+          python reconcile.py --country ${{ matrix.country }} --platform ${{ matrix.platform }} recovery-input/cache/research.sqlite recovery-input/29/research.sqlite recovery-input/34/research.sqlite recovery-input/37/research.sqlite recovery-input/42/research.sqlite recovery-input/52/research.sqlite
           rm -f results/complete.flag results/status.json results/recovery_blocked.flag
       - name: Collect slice 1
         if: ${{ success() && hashFiles('results/complete.flag') == '' }}
