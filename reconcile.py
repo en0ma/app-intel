@@ -119,7 +119,7 @@ if __name__=='__main__':
     p.add_argument('paths',nargs='+')
     a=p.parse_args()
     # Source run IDs provide an explicit order. A final artifact wins ties with its cache.
-    run_ids={'29':48670760052,'34':48730028322,'37':48747113386,'42':48790312547,'52':48803585236}
+    run_ids={'29':48670760052,'34':48730028322,'37':48747113386,'42':48790312547,'52':48803585236,'57':48809998688}
     match=re.search(r'checkpoint-v11-[a-z]+-(?:ios|android)-(\d+)-',os.getenv('RECOVERY_CACHE_KEY',''))
     cache_id=int(match.group(1)) if match else 0
     def source_order(path):

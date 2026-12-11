@@ -6,7 +6,8 @@ LIMIT = 'PAGE_LIMIT'
 UNVERIFIED = 'PAGINATION_UNVERIFIED'
 DUPLICATE = 'DUPLICATE_PAGE'
 EMPTY = 'EMPTY_FEED_UNVERIFIED'
-BLOCKED = {LIMIT, UNVERIFIED, DUPLICATE, EMPTY}
+WEB_UNAVAILABLE = 'WEB_SOURCE_UNAVAILABLE'
+BLOCKED = {LIMIT, UNVERIFIED, DUPLICATE, EMPTY, WEB_UNAVAILABLE}
 
 def link_page(href, app_id, country):
     if not isinstance(href,str): return None
@@ -15,7 +16,7 @@ def link_page(href, app_id, country):
     if u.scheme not in ('http','https') or u.hostname not in ('itunes.apple.com','apps.apple.com'): return None
     if u.username or u.password: return None
     parts=u.path.strip('/').split('/')
-    if not parts or parts[0].lower()!=country.lower() or 'customerreviews' not in parts or 'id='+str(app_id) not in parts: return None
+    if not parts or parts[0].lower()!=country.lower() or 'customerreviews' not in [part.lower() for part in parts] or 'id='+str(app_id) not in parts: return None
     pages=[re.fullmatch(r'page=(\d+)',p) for p in parts]
     pages=[int(m.group(1)) for m in pages if m]
     return pages[0] if len(pages)==1 and pages[0]>=1 else None

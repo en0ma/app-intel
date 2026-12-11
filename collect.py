@@ -14,6 +14,7 @@ db.executescript("""CREATE TABLE IF NOT EXISTS apps(platform TEXT,id TEXT,countr
 import google_play_scraper as gp
 from safe_records import normalize_apps, normalize_reviews, install_safe_parser
 from ios_pagination import pagination as ios_pagination, BLOCKED as IOS_BLOCKED, UNVERIFIED as IOS_UNVERIFIED, DUPLICATE as IOS_DUPLICATE, restore_cursor as restore_ios_cursor, recover_page as recover_ios_page, feed_entries as ios_feed_entries
+from ios_sources import rss_urls, web_url, parse_web_page
 install_safe_parser()
 import random, urllib.error, socket, logging, hashlib
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
@@ -171,6 +172,30 @@ def paced(platform,fn,*args,**kwargs):
                 next_request[platform]=max(next_request[platform],time.monotonic()+interval[platform])
             logging.warning('Rate backoff platform=%s interval=%.1f',platform,interval[platform])
         raise
+# Use the documented public feed variants only for empty successful responses.
+# A denied or rate-limited website source is not retried through other identities.
+import threading
+ios_web_unavailable=threading.Event()
+def fetch_web_reviews(url):
+    request=urllib.request.Request(url,headers={'Accept':'application/json','Origin':'https://apps.apple.com','Referer':'https://apps.apple.com/','User-Agent':'AppIntel/1.0'})
+    with urllib.request.urlopen(request,timeout=25) as response: return json.load(response)
+
+def website_page(target,cursor,offset):
+    platform,i,c,source=target
+    if ios_web_unavailable.is_set() or expired(): return [],cursor,'WEB_SOURCE_UNAVAILABLE',0,False
+    url=web_url(c,i,offset)
+    try:
+        # A slower request cadence for the website route.
+        time.sleep(1.5)
+        payload=paced('ios',fetch_web_reviews,url)
+        records,nxt,terminal,rejected=parse_web_page(payload,c,i,offset)
+        logging.warning('Apple website fallback context=%s offset=%d rows=%d next=%s terminal=%s',':'.join(target[:3]),offset,len(records),nxt,terminal)
+        return [(platform,i,c,rid,stars,body,url) for rid,stars,body in records],cursor,nxt,rejected,terminal
+    except Exception as exc:
+        if status_code(exc) in (401,403,429): ios_web_unavailable.set()
+        logging.warning('Apple website fallback unavailable context=%s http=%s type=%s',':'.join(target[:3]),status_code(exc),type(exc).__name__)
+        return [],cursor,'WEB_SOURCE_UNAVAILABLE',0,False
+
 def fetch_reviews(target):
     platform,i,c,source=target
     ctx=':'.join(target[:3])
@@ -178,16 +203,30 @@ def fetch_reviews(target):
     cursor=page_cursors.get(ctx)
     rows=[]; rejected=0
     if platform=='ios':
+        if cursor and cursor.startswith('web:'): return website_page(target,cursor,int(cursor.split(':',1)[1]))
         page=int(cursor or '1')
         url=f'https://itunes.apple.com/{c}/rss/customerreviews/page={page}/id={i}/sortby=mostrecent/json'
+        attempts_by_page={}; actual_urls={}
         def fetch_apple(page_number):
-            request_url=f'https://itunes.apple.com/{c}/rss/customerreviews/page={page_number}/id={i}/sortby=mostrecent/json'
+            variants=rss_urls(c,i,page_number)
+            index=attempts_by_page.get(page_number,0)
+            request_url=variants[min(index,len(variants)-1)]
+            attempts_by_page[page_number]=index+1
             payload=paced(platform,get,request_url)
             if not isinstance(payload,dict) or not isinstance(payload.get('feed'),dict): raise ValueError('Invalid Apple feed envelope')
+            actual_urls[page_number]=request_url
             return payload['feed']
         feed,next_cursor,terminal,evidence=recover_ios_page(fetch_apple,page,i,c,can_retry=lambda:not expired(),pause=lambda:time.sleep(2))
         logging.info('Apple page context=%s page=%d terminal=%s next=%s evidence=%s',ctx,page,terminal,next_cursor,json.dumps(evidence))
         entries=ios_feed_entries(feed)
+        # One additional established RSS spelling before switching source.
+        if next_cursor in IOS_BLOCKED and not entries and page==1 and not expired():
+            feed=fetch_apple(page)
+            entries=ios_feed_entries(feed)
+            next_cursor,terminal=ios_pagination(feed,page,i,c,bool(entries))
+        if next_cursor in IOS_BLOCKED and not entries and not expired():
+            return website_page(target,cursor,0)
+        url=actual_urls.get(page,url)
         for x in entries:
             if isinstance(x,dict) and 'im:rating' not in x and 'im:name' in x: continue
             try:
@@ -233,6 +272,20 @@ if a.platform in ('ios','both') and not db.execute("SELECT 1 FROM recovery_migra
     db.execute("INSERT INTO recovery_migrations VALUES(?,?)",(scope,'ios-pagination-v3'))
     db.commit()
     logging.warning('iOS controlled revalidation: reopened %d blocked tasks; retained reviews and archived page evidence',len(blocked_contexts))
+# A new source is evidence warranting one controlled revalidation of earlier blocks.
+if a.platform in ('ios','both') and not db.execute("SELECT 1 FROM recovery_migrations WHERE scope=? AND name='ios-source-v4'",(scope,)).fetchone():
+    blocked=db.execute("""SELECT p.context FROM review_pages p WHERE p.scope=? AND p.context LIKE 'ios:%' AND p.terminal=0
+       AND (p.next_cursor IS NULL OR p.next_cursor IN ('PAGINATION_UNVERIFIED','DUPLICATE_PAGE','PAGE_LIMIT','EMPTY_FEED_UNVERIFIED','WEB_SOURCE_UNAVAILABLE'))
+       AND p.rowid=(SELECT max(q.rowid) FROM review_pages q WHERE q.scope=p.scope AND q.context=p.context)
+       AND NOT EXISTS (SELECT 1 FROM checkpoints k WHERE k.scope=p.scope AND k.stage='reviews' AND k.context=p.context)""",(scope,)).fetchall()
+    db.execute("CREATE TABLE IF NOT EXISTS ios_retired_pages(scope TEXT,context TEXT,cursor TEXT,next_cursor TEXT,rejected INTEGER,terminal INTEGER,migration TEXT)")
+    for (ctx,) in blocked:
+        db.execute("INSERT INTO ios_retired_pages SELECT scope,context,cursor,next_cursor,rejected,terminal,'ios-source-v4' FROM review_pages WHERE scope=? AND context=?",(scope,ctx))
+        db.execute("DELETE FROM review_pages WHERE scope=? AND context=?",(scope,ctx))
+        db.execute("DELETE FROM ios_page_signatures WHERE scope=? AND context=?",(scope,ctx))
+    db.execute("INSERT INTO recovery_migrations VALUES(?,?)",(scope,'ios-source-v4'))
+    db.commit()
+    logging.warning('Apple alternate-source recovery: reopened %d blocked tasks',len(blocked))
 page_cursors={}
 for ctx,cur,nxt,terminal in db.execute("SELECT context,cursor,next_cursor,terminal FROM review_pages WHERE scope=? ORDER BY rowid",(scope,)):
     page_cursors[ctx]=restore_ios_cursor([(cur,nxt,terminal)]) if ctx.startswith('ios:') else nxt
@@ -283,7 +336,7 @@ with ThreadPoolExecutor(max_workers=workers) as pool:
                     if t[0]=='ios': next_cursor=IOS_UNVERIFIED
                     else: raise ValueError('Repeated review cursor')
                 if t[0]=='ios' and rows:
-                    signature=hashlib.sha256(json.dumps(sorted({r[3] for r in rows})).encode()).hexdigest()
+                    signature=hashlib.sha256(json.dumps(['web' if 'apps.apple.com/api/' in rows[0][6] else 'rss',sorted({r[3] for r in rows})]).encode()).hexdigest()
                     seen=db.execute('SELECT 1 FROM ios_page_signatures WHERE scope=? AND context=? AND signature=?',(scope,ctx,signature)).fetchone()
                     if seen and not terminal and next_cursor not in IOS_BLOCKED: next_cursor=IOS_DUPLICATE
                     db.execute('INSERT OR IGNORE INTO ios_page_signatures VALUES(?,?,?)',(scope,ctx,signature))

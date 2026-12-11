@@ -1,4 +1,5 @@
 import unittest
+from ios_sources import rss_urls, web_url, parse_web_page
 from ios_pagination import pagination, restore_cursor, recover_page, LIMIT, UNVERIFIED, EMPTY
 
 def link(rel,page,app='123',country='us'):
@@ -77,4 +78,24 @@ class ApplePagination(unittest.TestCase):
             self.assertEqual(pagination({'link':links},1,'123','us',False),(UNVERIFIED,False))
     def test_resume_at_next_page(self):
         self.assertEqual(restore_cursor([('', '2',0),('2','3',0)]),'3')
+class AlternateAppleSources(unittest.TestCase):
+    def test_same_store_and_app(self):
+        urls=rss_urls('de','123',2)
+        self.assertEqual(len(set(urls)),3)
+        for url in urls:
+            from ios_pagination import link_page
+            self.assertEqual(link_page(url,'123','de'),2)
+            self.assertIsNone(link_page(url,'123','us'))
+    def test_web_pagination_and_no_reviewer_identity(self):
+        payload={'data':[{'id':'42','attributes':{'rating':3,'review':'text','userName':'excluded'}}],
+                 'next':'/api/apps/v1/catalog/us/apps/123/reviews?offset=20&sort=recent'}
+        self.assertEqual(parse_web_page(payload,'us','123',0),([('42',3,'text')],'web:20',False,0))
+    def test_empty_web_does_not_prove_exhaustion(self):
+        self.assertEqual(parse_web_page({'data':[]},'us','123',0),([],EMPTY,False,0))
+    def test_terminal_web_short_page(self):
+        self.assertEqual(parse_web_page({'data':[{'id':'42','attributes':{'rating':3,'review':'text'}}]},'us','123',0),([('42',3,'text')],None,True,0))
+    def test_web_rejects_wrong_store_and_repeated_offset(self):
+        for nxt in ('/api/apps/v1/catalog/gb/apps/123/reviews?offset=20','/api/apps/v1/catalog/us/apps/123/reviews?offset=0','https://example.com/api/apps/v1/catalog/us/apps/123/reviews?offset=20'):
+            rows,cursor,terminal,bad=parse_web_page({'data':[{'id':'42','attributes':{'rating':3,'review':'text'}}],'next':nxt},'us','123',0)
+            self.assertEqual((cursor,terminal),(UNVERIFIED,False))
 if __name__=='__main__': unittest.main()
