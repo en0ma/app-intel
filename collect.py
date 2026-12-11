@@ -21,6 +21,7 @@ scope=hashlib.sha256(json.dumps([a.limit,a.reviews,a.terms]).encode()).hexdigest
 db.execute('CREATE TABLE IF NOT EXISTS checkpoints(scope TEXT,stage TEXT,context TEXT,PRIMARY KEY(scope,stage,context))')
 db.execute("CREATE TABLE IF NOT EXISTS task_status(scope TEXT,context TEXT,status TEXT,detail TEXT,PRIMARY KEY(scope,context))")
 if os.getenv('STRICT_COVERAGE','0')=='1': db.execute("DELETE FROM checkpoints WHERE scope=? AND stage='reviews' AND context IN (SELECT a.platform||':'||a.id||':'||a.country FROM apps a WHERE (SELECT count(*) FROM reviews r WHERE r.platform=a.platform AND r.app_id=a.id AND r.country=a.country)<? AND NOT EXISTS (SELECT 1 FROM task_status s WHERE s.scope=? AND s.context=a.platform||':'||a.id||':'||a.country AND s.status='EXHAUSTED'))",(scope,a.reviews,scope))
+db.execute("CREATE TABLE IF NOT EXISTS review_pages(scope TEXT,context TEXT,cursor TEXT,next_cursor TEXT,rejected INTEGER,terminal INTEGER,PRIMARY KEY(scope,context,cursor))")
 db.commit()
 initial_errors=db.execute('SELECT count(*) FROM errors').fetchone()[0]
 class AlreadyDone(Exception): pass
@@ -171,27 +172,47 @@ def paced(platform,fn,*args,**kwargs):
         raise
 def fetch_reviews(target):
     platform,i,c,source=target
-    rows=[]
+    ctx=':'.join(target[:3])
+    # One page per worker invocation; the main thread commits rows and cursor together.
+    cursor=page_cursors.get(ctx)
+    rows=[]; rejected=0
     if platform=='ios':
-        for page in range(1,min(10,(a.reviews+49)//50)+1):
-            url=f'https://itunes.apple.com/{c}/rss/customerreviews/page={page}/id={i}/sortby=mostrecent/json'
-            payload=paced(platform,get,url)
-            if not isinstance(payload,dict) or not isinstance(payload.get('feed'),dict): raise ValueError('Invalid Apple feed envelope')
-            entries=payload['feed'].get('entry',[])
-            if isinstance(entries,dict): entries=[entries]
-            if not isinstance(entries,list): raise ValueError('Unexpected Apple entries')
-            for x in entries:
-                if not isinstance(x,dict) or 'im:rating' not in x: continue
-                if any(not isinstance(x.get(k),dict) or 'label' not in x[k] for k in ('id','im:rating','content')): continue
-                try: stars=int(x['im:rating']['label'])
-                except (ValueError,TypeError): continue
-                if not 1<=stars<=5 or not isinstance(x['content']['label'],str) or not isinstance(x['id']['label'],str): continue
-                rows.append((platform,i,c,x['id']['label'],stars,x['content']['label'],url))
+        page=int(cursor or '1')
+        url=f'https://itunes.apple.com/{c}/rss/customerreviews/page={page}/id={i}/sortby=mostrecent/json'
+        payload=paced(platform,get,url)
+        if not isinstance(payload,dict) or not isinstance(payload.get('feed'),dict): raise ValueError('Invalid Apple feed envelope')
+        feed=payload['feed']
+        entries=feed.get('entry',[])
+        if isinstance(entries,dict): entries=[entries]
+        if not isinstance(entries,list): raise ValueError('Unexpected Apple entries')
+        for x in entries:
+            if isinstance(x,dict) and 'im:rating' not in x and 'im:name' in x: continue
+            try:
+                rid=x['id']['label']; stars=int(x['im:rating']['label']); body=x['content']['label']
+                if not isinstance(rid,str) or not rid or not isinstance(body,str) or not 1<=stars<=5: raise ValueError()
+                rows.append((platform,i,c,rid,stars,body,url))
+            except (TypeError,KeyError,ValueError,AttributeError): rejected+=1
+        links=feed.get('link',[])
+        if isinstance(links,dict): links=[links]
+        if not isinstance(links,list): raise ValueError('Invalid Apple links')
+        rels=[x.get('attributes',{}).get('rel') for x in links if isinstance(x,dict) and isinstance(x.get('attributes'),dict)]
+        terminal='last' in rels and 'next' not in rels
+        next_cursor=None if terminal else str(page+1)
+        if page>=10 and not terminal: next_cursor=None
     else:
-        data,_=paced(platform,gp.reviews,i,lang='en',country=c,sort=gp.Sort.NEWEST,count=a.reviews)
-        for x in normalize_reviews(data):
-            rows.append((platform,i,c,x['reviewId'],x['score'],x['content'],source))
-    return rows[:a.reviews]
+        if hasattr(gp,'review_page'):
+            data,next_cursor=paced(platform,gp.review_page,i,lang='en',country=c,token=cursor,count=50)
+            terminal=next_cursor is None
+        else:
+            data,next_cursor=paced(platform,gp.reviews,i,lang='en',country=c,sort=gp.Sort.NEWEST,count=a.reviews)
+            terminal=False
+        valid=normalize_reviews(data) if data else []
+        rejected=len(data)-len(valid)
+        rows=[(platform,i,c,x['reviewId'],x['score'],x['content'],source) for x in valid]
+    return rows,cursor,next_cursor,rejected,terminal
+page_cursors={}
+for ctx,nxt in db.execute("SELECT context,next_cursor FROM review_pages WHERE scope=? ORDER BY rowid",(scope,)):
+    page_cursors[ctx]=nxt
 pending=[t for t in targets if not done('reviews',':'.join(t[:3]))]
 if a.platform!='ios' and time.time()<android_blocked_until:
     try: wait_android()
@@ -203,13 +224,14 @@ if a.platform!='ios' and time.time()<android_blocked_until:
 total=len(pending)
 finished=0
 review_started=time.monotonic()
-iterator=iter(pending)
+from collections import deque
+queue=deque(pending)
 workers=max(1,min(5,int(os.getenv('REVIEW_WORKERS','3'))))
 with ThreadPoolExecutor(max_workers=workers) as pool:
     active={}
     def submit():
         if expired() or (a.platform=='android' and time.time()<android_blocked_until): return
-        t=next(iterator,None)
+        t=queue.popleft() if queue else None
         if t is not None: active[pool.submit(fetch_reviews,t)]=t
     for _ in range(workers): submit()
     while active:
@@ -218,12 +240,21 @@ with ThreadPoolExecutor(max_workers=workers) as pool:
             t=active.pop(future)
             ctx=':'.join(t[:3])
             try:
-                rows=future.result()
+                rows,cursor,next_cursor,rejected,terminal=future.result()
+                key=cursor or ''
+                if next_cursor is not None and (next_cursor==cursor or db.execute('SELECT 1 FROM review_pages WHERE scope=? AND context=? AND cursor=?',(scope,ctx,next_cursor)).fetchone()): raise ValueError('Repeated review cursor')
+                before=db.execute('SELECT count(*) FROM reviews WHERE platform=? AND app_id=? AND country=?',t[:3]).fetchone()[0]
                 db.executemany('INSERT OR REPLACE INTO reviews VALUES(?,?,?,?,?,?,?)',rows)
                 count=db.execute('SELECT count(*) FROM reviews WHERE platform=? AND app_id=? AND country=?',t[:3]).fetchone()[0]
-                state='COMPLETE' if count>=a.reviews else ('EMPTY_UNVERIFIED' if count==0 else 'PARTIAL')
+                db.execute('INSERT OR REPLACE INTO review_pages VALUES(?,?,?,?,?,?)',(scope,ctx,key,next_cursor,rejected,int(terminal)))
+                page_cursors[ctx]=next_cursor
+                bad=db.execute('SELECT coalesce(sum(rejected),0) FROM review_pages WHERE scope=? AND context=?',(scope,ctx)).fetchone()[0]
+                state='COMPLETE' if count>=a.reviews else ('EXHAUSTED' if terminal and not bad else ('EMPTY_UNVERIFIED' if count==0 else 'PARTIAL'))
+                if state=='PARTIAL' and next_cursor is not None and not expired(): queue.append(t)
+                if state=='EMPTY_UNVERIFIED' and next_cursor is not None and not expired(): queue.append(t)
+                if terminal and bad: logging.warning('Terminal feed contains rejected records context=%s rejected=%d',ctx,bad)
                 db.execute('INSERT OR REPLACE INTO task_status VALUES(?,?,?,?)',(scope,ctx,state,f'{count}/{a.reviews} unique reviews'))
-                if state=='COMPLETE' or os.getenv('STRICT_COVERAGE','0')!='1': mark('reviews',ctx)
+                if state in ('COMPLETE','EXHAUSTED') or os.getenv('STRICT_COVERAGE','0')!='1': mark('reviews',ctx)
                 else:
                     failed_tasks+=1
                     logging.warning('coverage=%s context=%s count=%d target=%d',state,ctx,count,a.reviews)
@@ -267,8 +298,8 @@ if os.getenv('GITHUB_STEP_SUMMARY'):
 print(report)
 missing_searches=[p+':'+country+':'+term for p in ('ios','android') if a.platform in ('both',p) for country in a.countries.split(',') for term in a.terms.split(',') if not done(p+' search',country+':'+term)]
 missing_reviews=[ ':'.join(t[:3]) for t in targets if not done('reviews',':'.join(t[:3]))]
-status='partial' if paused or failed_tasks or not ok or missing_searches or missing_reviews else 'complete'
-(root/'coverage.json').write_text(json.dumps({'missing_searches':missing_searches,'missing_reviews':missing_reviews,'historical_errors':initial_errors,'current_errors':db.execute('SELECT count(*) FROM errors').fetchone()[0]-initial_errors,'task_status':db.execute('SELECT context,status,detail FROM task_status WHERE scope=?',(scope,)).fetchall()},indent=2))
+status='partial' if not ok or missing_searches or missing_reviews else 'complete'
+(root/'coverage.json').write_text(json.dumps({'missing_searches':missing_searches,'missing_reviews':missing_reviews,'historical_errors':initial_errors,'current_errors':db.execute('SELECT count(*) FROM errors').fetchone()[0]-initial_errors,'rejected_records':db.execute('SELECT coalesce(sum(rejected),0) FROM review_pages WHERE scope=?',(scope,)).fetchone()[0],'task_status':db.execute('SELECT context,status,detail FROM task_status WHERE scope=?',(scope,)).fetchall()},indent=2))
 logging.info('coverage status=%s missing_searches=%d missing_reviews=%d historical_errors=%d',status,len(missing_searches),len(missing_reviews),initial_errors)
 (root/'status.json').write_text(json.dumps({'status':status,'platform':a.platform,'country':a.countries,'unfinished_attempts':failed_tasks}))
 db.close()
