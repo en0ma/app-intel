@@ -11,7 +11,8 @@ class PaginationTests(unittest.TestCase):
         self.assertEqual(parse_review_page(frame([[['id']],['cursor']]),Regex),([['id']],'cursor'))
     def test_terminal(self):
         self.assertEqual(parse_review_page(frame([[],None]),Regex),([],None))
+        self.assertEqual(parse_review_page(frame([None,None]),Regex),([],None))
     def test_invalid(self):
-        for page in ([[]],[[],42],[[],[]],[None,None],[[],[None]]):
+        for page in ([[]],[[],42],[[],[]],[None,['next']],[None],[[],[None]]):
             with self.assertRaises(ValueError): parse_review_page(frame(page),Regex)
 if __name__=='__main__': unittest.main()
