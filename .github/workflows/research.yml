@@ -1,0 +1,77 @@
+name: App market research
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: research-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    outputs:
+      countries: ${{ steps.scope.outputs.countries }}
+      remaining_ios: ${{ steps.scope.outputs.remaining_ios }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -p 'test_*.py'
+      - id: scope
+        run: |
+          python -c 'from research_config import COUNTRIES; import json; print("countries="+json.dumps(COUNTRIES)); print("remaining_ios="+json.dumps(COUNTRIES[1:]))' >> "$GITHUB_OUTPUT"
+  pilot:
+    needs: verify
+    uses: ./.github/workflows/shard.yml
+    with:
+      country: us
+      platform: ios
+  research_ios:
+    needs: [verify, pilot]
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        country: ${{ fromJSON(needs.verify.outputs.remaining_ios) }}
+    uses: ./.github/workflows/shard.yml
+    with:
+      country: ${{ matrix.country }}
+      platform: ios
+  research_android:
+    needs: verify
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        country: ${{ fromJSON(needs.verify.outputs.countries) }}
+    uses: ./.github/workflows/shard.yml
+    with:
+      country: ${{ matrix.country }}
+      platform: android
+  merge:
+    if: always() && !cancelled() && github.event.pull_request.head.repo.full_name == github.repository
+    needs: [pilot, research_ios, research_android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: recovery-*
+          path: shards/recovery
+      - run: python -u merge.py
+        env:
+          COLLECTION_JOBS_OK: ${{ needs.pilot.result == 'success' && needs.research_ios.result == 'success' && needs.research_android.result == 'success' }}
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: app-research-${{ github.run_id }}
+          path: results/
+          retention-days: 14
