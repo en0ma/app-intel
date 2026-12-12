@@ -29,12 +29,12 @@ jobs:
           path: pilot-state/
           key: apple-diagnostic-v1-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: apple-diagnostic-v1-
-      - name: Restore run 63 diagnostic evidence
+      - name: Restore run 64 diagnostic evidence
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run download 49003688365 --repo "$GITHUB_REPOSITORY" --name retrieval-pilot-49003688365 --dir pilot-prior
-      - name: Verify advertised next pages
-        run: python -u rss_followup.py
+        run: gh run download 49005432193 --repo "$GITHUB_REPOSITORY" --name retrieval-pilot-49005432193 --dir pilot-prior
+      - name: Test eligible website review pages
+        run: python -u retrieval_pilot.py --web-only --prior pilot-prior/pilot-output
       - name: Publish diagnostic summary
         if: always() && hashFiles('pilot-output/summary.md') != ''
         run: cat pilot-output/summary.md >> "$GITHUB_STEP_SUMMARY"

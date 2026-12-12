@@ -70,7 +70,7 @@ def save_json(path: Path, value: Any) -> None:
     tmp.write_text(json.dumps(value, indent=2, sort_keys=True))
     tmp.replace(path)
 
-def load_baseline(root: Path, state: dict):
+def load_baseline(root: Path, state: dict, *, web_only: bool = False):
     all_targets = []
     controls = []
     known = set()
@@ -108,6 +108,10 @@ def load_baseline(root: Path, state: dict):
                 row = db.execute(f'SELECT app_id,count(*) FROM reviews r WHERE {VALID_REVIEW} GROUP BY app_id HAVING count(*)>=50 ORDER BY count(*) DESC,app_id LIMIT 1').fetchone()
                 if row: controls.append(Target(country,row[0],row[1],'POSITIVE_CONTROL',control=True))
     state['missing'] = sorted(missing)
+    if web_only:
+        eligible=[t for t in all_targets if web_url(t.country,t.app,t.web_offset) not in missing]
+        state['web_sample_pool']={'unresolved':len(all_targets),'eligible':len(eligible),'known_404':len(all_targets)-len(eligible)}
+        all_targets=eligible
     return choose_sample(all_targets), controls, known, known_global, reports
 
 def fetch(url: str, source: str) -> dict:
@@ -147,12 +151,24 @@ def apply_limit(state: dict, source: str, code: int, retry_after: str|None, now:
     old.update(strikes=strikes,until=max(old.get('until',0),now+delay),denied=bool(old.get('denied',False) or code in (401,403)))
 
 def run(root: Path, output: Path, state_path: Path, *, fetcher: Callable=fetch,
-        clock: Callable=time.time, pause: Callable=time.sleep, budget: int=BUDGET_SECONDS) -> dict:
+        clock: Callable=time.time, pause: Callable=time.sleep, budget: int=BUDGET_SECONDS,
+        sources: tuple[str,...]=SOURCES, prior: Path|None=None) -> dict:
     output.mkdir(parents=True,exist_ok=True)
     state_path.parent.mkdir(parents=True,exist_ok=True)
     state=read_json(state_path)
-    targets,controls,known,global_known,baseline=load_baseline(root,state)
-    original_global=set(global_known)
+    if prior is not None:
+        previous=read_json(prior/'source_state.json')
+        for source,limit in previous.get('limits',{}).items():
+            old=state.setdefault('limits',{}).setdefault(source,{})
+            old.update(until=max(old.get('until',0),limit.get('until',0)), strikes=max(old.get('strikes',0),limit.get('strikes',0)), denied=bool(old.get('denied') or limit.get('denied')))
+        for source,value in previous.get('last_request',{}).items():
+            old=state.setdefault('last_request',{})
+            old[source]=max(old.get(source,0),value)
+        state['missing']=sorted(set(state.get('missing',[]))|set(previous.get('missing',[])))
+    if sources==('web',):
+        targets,controls,known,global_known,baseline=load_baseline(root,state,web_only=True)
+    else:
+        targets,controls,known,global_known,baseline=load_baseline(root,state)
     missing=set(state['missing'])
     started=clock()
     blocked_this_run=set()
@@ -162,8 +178,17 @@ def run(root: Path, output: Path, state_path: Path, *, fetcher: Callable=fetch,
         delta.execute("""CREATE TABLE IF NOT EXISTS reviews(
           platform TEXT,app_id TEXT,country TEXT,id TEXT,stars INTEGER,body TEXT,source TEXT,
           PRIMARY KEY(platform,app_id,country,id))""")
+        prior_count=0
+        if prior is not None:
+            with closing(sqlite3.connect((prior/'review_delta.sqlite').resolve().as_uri()+'?mode=ro',uri=True)) as old_db:
+                if old_db.execute('PRAGMA integrity_check').fetchall()!=[('ok',)]: raise ValueError('Invalid prior delta')
+                old_db.backup(delta)
+            prior_count=delta.execute('SELECT count(*) FROM reviews').fetchone()[0]
+            for country,app,rid in delta.execute('SELECT country,app_id,id FROM reviews'):
+                known.add((country,app,rid)); global_known.add((app,rid))
+        original_global=set(global_known)
         for t in controls+targets:
-            for source in SOURCES:
+            for source in sources:
                 url=rss_urls(t.country,t.app,t.rss_page)[0] if source=='rss' else web_url(t.country,t.app,t.web_offset)
                 event=dict(country=t.country,app=t.app,reason=t.reason,stored=t.count,control=t.control,source=source,url=url,rows=0,new_country=0,new_global=0)
                 limit=state.get('limits',{}).get(source,{})
@@ -212,10 +237,10 @@ def run(root: Path, output: Path, state_path: Path, *, fetcher: Callable=fetch,
                 with (output/'requests.jsonl').open('a') as log:
                     log.write(json.dumps(event)+'\n')
         delta_count=delta.execute('SELECT count(*) FROM reviews').fetchone()[0]
-        if delta_count!=sum(e['new_country'] for e in events):
+        if delta_count!=prior_count+sum(e['new_country'] for e in events):
             raise RuntimeError('Delta accounting mismatch')
     metrics={}
-    for source in SOURCES:
+    for source in sources:
         selected=[e for e in events if e['source']==source and not e['control']]
         attempted=[e for e in selected if 'latency_seconds' in e]
         positive={ (e['country'],e['app']) for e in selected if e['new_global'] }
@@ -225,7 +250,8 @@ def run(root: Path, output: Path, state_path: Path, *, fetcher: Callable=fetch,
             rate_limited=source in blocked_this_run,next_eligible=state.get('limits',{}).get(source,{}).get('until'),
             candidate_for_further_test=len(attempted)>=10 and len(positive)>=3 and len(positive)/len(attempted)>=0.1 and source not in blocked_this_run)
     report=dict(baseline_run=BASELINE,baseline=baseline,sample_size=len(targets),controls=len(controls),elapsed_seconds=round(clock()-started,1),
-        sample_method='Deterministic balanced storefront/reason/count strata; diagnostic, not a population estimate.',
+        sample_method='Deterministic balanced storefront/reason/count strata; known 404 URLs excluded in web-only mode; diagnostic, not a population estimate.',
+        web_sample_pool=state.get('web_sample_pool'),prior_delta_rows=prior_count,additional_review_country_records=delta_count-prior_count,
         metrics=metrics,delta_review_country_records=delta_count,new_global_review_ids=len(global_known-original_global),
         sample=[vars(t) for t in targets],events=len(events),collection_complete=False,automatic_scale=False,
         caveat='A one-page diagnostic cannot establish review exhaustion. Existing source rows and checkpoints are untouched.')
@@ -235,10 +261,16 @@ def run(root: Path, output: Path, state_path: Path, *, fetcher: Callable=fetch,
            '| Source | Attempted sample tasks | New global review IDs | Apps with new IDs | Candidate |','|---|---:|---:|---:|---|']
     for source,m in metrics.items():
         lines.append(f"| {source} | {m['attempted']} | {m['new_global']} | {m['apps_with_new_global']} | {m['candidate_for_further_test']} |")
-    lines += ['',f"New review-country records saved: {delta_count}.",'Collection remains incomplete. No automatic full run or opportunity analysis.']
+    lines += ['',f"Additional review-country records: {delta_count-prior_count}. Total delta including prior: {delta_count}.",'Collection remains incomplete. No automatic full run or opportunity analysis.']
     (output/'summary.md').write_text('\n'.join(lines)+'\n')
     print('\n'.join(lines),flush=True)
     return report
 
 if __name__=='__main__':
-    run(Path('pilot-input'),Path('pilot-output'),Path('pilot-state/source_state.json'))
+    import argparse
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--web-only',action='store_true')
+    parser.add_argument('--prior',type=Path)
+    args=parser.parse_args()
+    run(Path('pilot-input'),Path('pilot-output'),Path('pilot-state/source_state.json'),
+        sources=('web',) if args.web_only else SOURCES, prior=args.prior)

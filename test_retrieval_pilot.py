@@ -51,4 +51,19 @@ class RetrievalPilot(unittest.TestCase):
                 report=run(root,root/'out',root/'state.json',fetcher=lambda *a:self.fail('network'),clock=lambda:100,pause=lambda *a:self.fail('sleep'))
             self.assertEqual(report['metrics']['rss']['attempted'],0)
             self.assertEqual(report['metrics']['web']['attempted'],0)
+    def test_web_only_preserves_prior_delta_and_defers_until_due(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder); prior=root/'prior'; prior.mkdir()
+            (prior/'source_state.json').write_text('{"missing":[],"limits":{"web":{"until":5000}}}')
+            with sqlite3.connect(prior/'review_delta.sqlite') as db:
+                db.execute("CREATE TABLE reviews(platform TEXT,app_id TEXT,country TEXT,id TEXT,stars INTEGER,body TEXT,source TEXT,PRIMARY KEY(platform,app_id,country,id))")
+                db.execute("INSERT INTO reviews VALUES('ios','1','us','old',4,'text','source')")
+            with patch('retrieval_pilot.load_baseline',return_value=([Target('us','1',1,'blocked')],[],set(),set(),[])):
+                (root/'state.json').write_text('{"missing":[]}')
+                report=run(root,root/'out',root/'state.json',sources=('web',),prior=prior,fetcher=lambda *a:self.fail('network'),clock=lambda:100,pause=lambda *a:self.fail('sleep'))
+            self.assertEqual(report['prior_delta_rows'],1)
+            self.assertEqual(report['additional_review_country_records'],0)
+            self.assertEqual(report['delta_review_country_records'],1)
+            self.assertEqual(report['metrics']['web']['attempted'],0)
+            self.assertNotIn('rss',report['metrics'])
 if __name__=='__main__': unittest.main()
