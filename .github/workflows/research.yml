@@ -9,10 +9,10 @@ concurrency:
   group: research-${{ github.event.pull_request.number }}
   cancel-in-progress: false
 jobs:
-  retrieval_pilot:
+  archive_probe:
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -20,34 +20,21 @@ jobs:
           python-version: '3.11'
       - run: pip install -r requirements.txt
       - run: python -m unittest discover -p 'test_*.py'
-      - name: Restore verified run 62 iOS snapshots
+      - name: Restore run 62 and run 65 evidence
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run download 48927170617 --repo "$GITHUB_REPOSITORY" --pattern 'recovery-*-ios' --dir pilot-input
-      - uses: actions/cache/restore@v5
-        with:
-          path: pilot-state/
-          key: apple-diagnostic-v1-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: apple-diagnostic-v1-
-      - name: Restore run 64 diagnostic evidence
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run download 49005432193 --repo "$GITHUB_REPOSITORY" --name retrieval-pilot-49005432193 --dir pilot-prior
-      - name: Test eligible website review pages
-        run: python -u retrieval_pilot.py --web-only --prior pilot-prior/pilot-output
-      - name: Publish diagnostic summary
-        if: always() && hashFiles('pilot-output/summary.md') != ''
-        run: cat pilot-output/summary.md >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/cache/save@v5
-        if: always() && hashFiles('pilot-state/source_state.json') != ''
-        with:
-          path: pilot-state/
-          key: apple-diagnostic-v1-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          gh run download 48927170617 --repo "$GITHUB_REPOSITORY" --pattern 'recovery-*-ios' --dir pilot-input
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16636181467/zip" > prior.zip
+          unzip -q prior.zip -d pilot-prior
+      - name: Audit licensed archive
+        run: python -u archive_probe.py
+      - name: Publish findings
+        if: always() && hashFiles('archive-output/summary.md') != ''
+        run: cat archive-output/summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v6
-        if: always()
+        if: always() && hashFiles('archive-output/report.json') != ''
         with:
-          name: retrieval-pilot-${{ github.run_id }}
-          path: |
-            pilot-output/
-            pilot-state/
+          name: archive-probe-${{ github.run_id }}
+          path: archive-output/
           retention-days: 14
