@@ -1,12 +1,13 @@
 import argparse, sqlite3, json, urllib.request, urllib.parse, time, re, csv, os
 from datetime import datetime, timezone
 from pathlib import Path
+from research_config import TERMS, VALID_REVIEW, scope_id
 p=argparse.ArgumentParser()
 p.add_argument('--platform',choices=['both','ios','android'],default='both')
 p.add_argument('--countries',default='us,gb')
 p.add_argument('--limit',type=int,default=10)
 p.add_argument('--reviews',type=int,default=20)
-p.add_argument('--terms',default='productivity,utilities,finance,health,education,lifestyle,travel,shopping,food,home,caregiving,games,social,music,weather,calendar,reminders,notes,habit tracker,budget,expense tracker,refund tracker,subscriptions,receipt scanner,inventory,home maintenance,meal planner,grocery list,food expiry,fitness,sleep,meditation,medication reminder,pet care,parenting,childcare,elder care,shift work,time tracker,document scanner,screenshot organizer,photo organizer,language learning,transport,parking,car maintenance,energy bills,accessibility,personal safety,event planning')
+p.add_argument('--terms',default=TERMS)
 a=p.parse_args()
 root=Path('results'); root.mkdir(exist_ok=True)
 db=sqlite3.connect(root/'research.sqlite')
@@ -21,12 +22,14 @@ install_safe_parser()
 import random, urllib.error, socket, logging, hashlib
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
 started=time.monotonic()
-scope=hashlib.sha256(json.dumps([a.limit,a.reviews,a.terms]).encode()).hexdigest()
+scope=scope_id(a.limit,a.reviews,a.terms)
 db.execute('CREATE TABLE IF NOT EXISTS checkpoints(scope TEXT,stage TEXT,context TEXT,PRIMARY KEY(scope,stage,context))')
 db.execute("CREATE TABLE IF NOT EXISTS task_status(scope TEXT,context TEXT,status TEXT,detail TEXT,PRIMARY KEY(scope,context))")
-if os.getenv('STRICT_COVERAGE','0')=='1': db.execute("DELETE FROM checkpoints WHERE scope=? AND stage='reviews' AND context IN (SELECT a.platform||':'||a.id||':'||a.country FROM apps a WHERE (SELECT count(*) FROM reviews r WHERE r.platform=a.platform AND r.app_id=a.id AND r.country=a.country)<? AND NOT EXISTS (SELECT 1 FROM task_status s WHERE s.scope=? AND s.context=a.platform||':'||a.id||':'||a.country AND s.status IN ('EXHAUSTED','EXHAUSTED_WITH_REJECTIONS')))",(scope,a.reviews,scope))
 db.execute("CREATE TABLE IF NOT EXISTS review_pages(scope TEXT,context TEXT,cursor TEXT,next_cursor TEXT,rejected INTEGER,terminal INTEGER,PRIMARY KEY(scope,context,cursor))")
 db.commit()
+def valid_count(platform,app_id,country):
+    return db.execute(f'SELECT count(*) FROM reviews r WHERE platform=? AND app_id=? AND country=? AND {VALID_REVIEW}',(platform,app_id,country)).fetchone()[0]
+run_marker=os.getenv('GITHUB_RUN_ID','local')+':'+os.getenv('GITHUB_RUN_ATTEMPT','1')
 initial_errors=db.execute('SELECT count(*) FROM errors').fetchone()[0]
 class AlreadyDone(Exception): pass
 def done(stage,context):
@@ -291,20 +294,30 @@ if a.platform in ('ios','both'):
 page_cursors={}
 for ctx,cur,nxt,terminal in db.execute("SELECT context,cursor,next_cursor,terminal FROM review_pages WHERE scope=? ORDER BY rowid",(scope,)):
     page_cursors[ctx]=restore_ios_cursor([(cur,nxt,terminal)]) if ctx.startswith('ios:') else nxt
+    if terminal and not done('reviews',ctx): page_cursors[ctx]=cur or None
 page_cursors.update(retry_positions)
-# Repair terminal checkpoints from persisted evidence, without fetching again.
-for ctx,terminal,bad in db.execute("SELECT context, max(terminal), sum(rejected) FROM review_pages WHERE scope=? GROUP BY context",(scope,)).fetchall():
-    if terminal and not done('reviews',ctx):
-        state='EXHAUSTED_WITH_REJECTIONS' if bad else 'EXHAUSTED'
-        db.execute('INSERT OR REPLACE INTO task_status VALUES(?,?,?,?)',(scope,ctx,state,f'Persisted terminal page; rejected={bad}'))
-        mark('reviews',ctx)
-# Previously collected full targets need no network requests.
+# A reported terminal must have valid written evidence, no rejected records,
+# and cannot be inferred from the undocumented website endpoint.
+terminal_history={ctx:(ended,bad,web) for ctx,ended,bad,web in db.execute("SELECT context,max(terminal),sum(rejected),max(terminal=1 AND cursor LIKE 'web:%') FROM review_pages WHERE scope=? GROUP BY context",(scope,))}
 for t in targets:
     ctx=':'.join(t[:3])
-    if not done('reviews',ctx) and db.execute('SELECT count(*) FROM reviews WHERE platform=? AND app_id=? AND country=?',t[:3]).fetchone()[0]>=a.reviews:
-        db.execute('INSERT OR REPLACE INTO task_status VALUES(?,?,?,?)',(scope,ctx,'COMPLETE','Existing target met'))
-        mark('reviews',ctx)
-pending=[t for t in targets if not done('reviews',':'.join(t[:3])) and not (t[0]=='ios' and page_cursors.get(':'.join(t[:3])) in IOS_BLOCKED)]
+    count=valid_count(*t[:3])
+    ended,bad,web=terminal_history.get(ctx,(0,0,0))
+    status_row=db.execute("SELECT status FROM task_status WHERE scope=? AND context=?",(scope,ctx)).fetchone()
+    clean=bool(count and ended and not bad and not web and status_row and status_row[0]=='EXHAUSTED')
+    if count>=a.reviews or clean:
+        if not done('reviews',ctx):
+            state='COMPLETE' if count>=a.reviews else 'EXHAUSTED'
+            db.execute('INSERT OR REPLACE INTO task_status VALUES(?,?,?,?)',(scope,ctx,state,'Existing valid evidence'))
+            mark('reviews',ctx)
+    elif done('reviews',ctx):
+        db.execute("DELETE FROM checkpoints WHERE scope=? AND stage='reviews' AND context=?",(scope,ctx))
+db.commit()
+attempted_this_run={ctx for ctx, in db.execute("SELECT context FROM task_status WHERE scope=? AND status IN ('EMPTY_TERMINAL_UNVERIFIED','REJECTED_TERMINAL') AND detail=?",(scope,run_marker))}
+def runnable(t):
+    ctx=':'.join(t[:3])
+    return not done('reviews',ctx) and ctx not in attempted_this_run and not (t[0]=='ios' and page_cursors.get(ctx) in IOS_BLOCKED)
+pending=[t for t in targets if runnable(t)]
 # If no runnable tasks remain, wait only within the existing slice budget.
 # A future slice can resume once the persisted cooldown expires.
 if a.platform=='ios' and not pending:
@@ -321,7 +334,7 @@ if a.platform=='ios' and not pending:
             reopened=prepare_positions(db,scope,ios_run_id,ios_web_cap)
             retry_positions={ctx:cursor or None for ctx,cursor in db.execute("SELECT context,cursor FROM ios_resume_positions WHERE scope=?",(scope,))}
             page_cursors.update(retry_positions)
-            pending=[t for t in targets if not done('reviews',':'.join(t[:3])) and page_cursors.get(':'.join(t[:3])) not in IOS_BLOCKED]
+            pending=[t for t in targets if runnable(t)]
             logging.warning('Apple cooldown scheduler reopened %d tasks',reopened)
 logging.warning('Recovery startup platform=%s targets=%d actionable=%d blocked_ios=%d',a.platform,len(targets),len(pending),sum(t[0]=='ios' and page_cursors.get(':'.join(t[:3])) in IOS_BLOCKED for t in targets))
 if a.platform!='ios' and time.time()<android_blocked_until:
@@ -361,22 +374,23 @@ with ThreadPoolExecutor(max_workers=workers) as pool:
                     seen=db.execute('SELECT 1 FROM ios_page_signatures WHERE scope=? AND context=? AND signature=?',(scope,ctx,signature)).fetchone()
                     if seen and ctx not in retry_positions and not terminal and next_cursor not in IOS_BLOCKED: next_cursor=IOS_DUPLICATE
                     db.execute('INSERT OR IGNORE INTO ios_page_signatures VALUES(?,?,?)',(scope,ctx,signature))
-                before=db.execute('SELECT count(*) FROM reviews WHERE platform=? AND app_id=? AND country=?',t[:3]).fetchone()[0]
-                db.executemany('INSERT OR REPLACE INTO reviews VALUES(?,?,?,?,?,?,?)',rows)
-                count=db.execute('SELECT count(*) FROM reviews WHERE platform=? AND app_id=? AND country=?',t[:3]).fetchone()[0]
+                before=valid_count(*t[:3])
+                db.executemany('INSERT OR IGNORE INTO reviews VALUES(?,?,?,?,?,?,?)',rows)
+                count=valid_count(*t[:3])
                 db.execute('INSERT OR REPLACE INTO review_pages VALUES(?,?,?,?,?,?)',(scope,ctx,key,next_cursor,rejected,int(terminal)))
                 page_cursors[ctx]=next_cursor
                 if t[0]=='ios' and ctx in retry_positions:
                     db.execute("DELETE FROM ios_resume_positions WHERE scope=? AND context=?",(scope,ctx))
                     retry_positions.pop(ctx,None)
                 bad=db.execute('SELECT coalesce(sum(rejected),0) FROM review_pages WHERE scope=? AND context=?',(scope,ctx)).fetchone()[0]
-                state='COMPLETE' if count>=a.reviews else ('EXHAUSTED_WITH_REJECTIONS' if terminal and bad else ('EXHAUSTED' if terminal else ('EMPTY_UNVERIFIED' if count==0 else 'PARTIAL')))
+                state='COMPLETE' if count>=a.reviews else ('EMPTY_TERMINAL_UNVERIFIED' if terminal and count==0 else ('REJECTED_TERMINAL' if terminal and bad else ('EXHAUSTED' if terminal else ('EMPTY_UNVERIFIED' if count==0 else 'PARTIAL'))))
                 if t[0]=='ios' and state not in ('COMPLETE','EXHAUSTED','EXHAUSTED_WITH_REJECTIONS') and next_cursor in IOS_BLOCKED: state=next_cursor
                 if state=='PARTIAL' and next_cursor is not None and not expired(): queue.append(t)
                 if state=='EMPTY_UNVERIFIED' and next_cursor is not None and not expired(): queue.append(t)
                 if terminal and bad: logging.warning('Terminal feed contains rejected records context=%s rejected=%d',ctx,bad)
-                db.execute('INSERT OR REPLACE INTO task_status VALUES(?,?,?,?)',(scope,ctx,state,f'{count}/{a.reviews} unique reviews'))
-                if state in ('COMPLETE','EXHAUSTED','EXHAUSTED_WITH_REJECTIONS') or os.getenv('STRICT_COVERAGE','0')!='1': mark('reviews',ctx)
+                detail=run_marker if state in ('EMPTY_TERMINAL_UNVERIFIED','REJECTED_TERMINAL') else f'{count}/{a.reviews} valid unique reviews'
+                db.execute('INSERT OR REPLACE INTO task_status VALUES(?,?,?,?)',(scope,ctx,state,detail))
+                if state in ('COMPLETE','EXHAUSTED'): mark('reviews',ctx)
                 else:
                     failed_tasks+=1
                     logging.warning('coverage=%s context=%s count=%d target=%d',state,ctx,count,a.reviews)
@@ -393,24 +407,13 @@ with ThreadPoolExecutor(max_workers=workers) as pool:
             submit()
 if finished<total: paused=True
 progress('checkpoint',db.execute("SELECT count(*) FROM checkpoints WHERE scope=? AND stage='reviews'",(scope,)).fetchone()[0],len(targets))
-patterns={'pricing':r'price|subscription|paywall|expensive','reliability':r'crash|freeze|bug|broken','workflow':r'workflow|too many steps|manual|tedious','organization':r'categor|folder|search|group','scheduling':r'schedule|reminder|shift','feature request':r'\b(wish|please add|would like|should add|missing)\b','support':r'support|contact.*developer'}
-with (root/'themes.csv').open('w',newline='') as f:
-    w=csv.writer(f); w.writerow(['theme','matching_low_rating_reviews','distinct_apps'])
-    rows=db.execute('SELECT platform,app_id,body FROM reviews WHERE stars<=3 GROUP BY platform,app_id,id').fetchall()
-    for k,v in patterns.items():
-        hits=[(p,i) for p,i,b in rows if re.search(v,b or '',re.I)]
-        w.writerow([k,len(hits),len(set(hits))])
-summary=['# App research results','Live data only; no seed records. Keyword matches are exploratory, not validated opportunities.','| Platform | App-country records | Review-country records |','|---|---:|---:|']
+summary=['# App research results','Live data only. Opportunity analysis is gated on verified collection.','| Platform | App-country records | Review-country records |','|---|---:|---:|']
 ok=True
 for platform in ['ios','android']:
     apps=db.execute('SELECT count(*) FROM apps WHERE platform=?',(platform,)).fetchone()[0]
     reviews=db.execute('SELECT count(*) FROM reviews WHERE platform=?',(platform,)).fetchone()[0]
     summary.append(f'| {platform} | {apps} | {reviews} |')
     if a.platform in ('both',platform): ok=ok and apps>0 and reviews>0
-for table in ['apps','reviews','errors']:
-    cur=db.execute('SELECT * FROM '+table)
-    with (root/(table+'.csv')).open('w',newline='') as f:
-        w=csv.writer(f); w.writerow([x[0] for x in cur.description]); w.writerows(cur)
 summary.append('Collection errors: '+str(db.execute('SELECT count(*) FROM errors').fetchone()[0]))
 summary.append('Raw review text and SQLite are included in downloadable public-repository workflow artifacts; reviewer names are not collected.')
 report='\n'.join(summary)+'\n'
@@ -436,6 +439,4 @@ logging.info('coverage status=%s missing_searches=%d missing_reviews=%d historic
 (root/'status.json').write_text(json.dumps({'status':status,'platform':a.platform,'country':a.countries,'unfinished_attempts':failed_tasks}))
 db.close()
 if status=='partial': raise SystemExit(75)
-if paused and a.platform!='ios': raise SystemExit('Time budget reached; checkpoint saved; rerun failed jobs to resume')
-if failed_tasks and a.platform!='ios': raise SystemExit(f'{failed_tasks} unfinished tasks; rerun to retry')
 if not ok: raise SystemExit('Incomplete collection: at least one store returned no apps or reviews')

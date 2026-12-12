@@ -25,10 +25,8 @@ def parse_web_page(payload,country,app_id,offset):
     # A wholly empty response is not evidence of exhaustion.
     if not rows: return rows,'EMPTY_FEED_UNVERIFIED',False,rejected
     if nxt is None:
-        # Website contract uses next when further pages exist. Require a short,
-        # nonempty, clean page; a full page without next is ambiguous.
-        terminal=len(payload['data'])<20 and not rejected
-        return rows,None if terminal else 'PAGINATION_UNVERIFIED',terminal,rejected
+        # This endpoint has no documented exhaustion contract.
+        return rows,'PAGINATION_UNVERIFIED',False,rejected
     if not isinstance(nxt,str): return rows,'PAGINATION_UNVERIFIED',False,rejected
     try:
         u=urlsplit(nxt)

@@ -1,0 +1,16 @@
+name: Collect and checkpoint a slice
+inputs:
+  index:
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        SLICE_INDEX: ${{ inputs.index }}
+      run: python -u run_shard.py slice "$COUNTRY" "$PLATFORM" "$SLICE_INDEX"
+    - uses: actions/cache/save@v5
+      if: always() && hashFiles('results/research.sqlite') != ''
+      with:
+        path: results/research.sqlite
+        key: checkpoint-v11-${{ env.COUNTRY }}-${{ env.PLATFORM }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-${{ inputs.index }}

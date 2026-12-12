@@ -64,7 +64,7 @@ class ApplePagination(unittest.TestCase):
     def test_last_with_self_referential_next(self):
         self.assertEqual(pagination({'link':[link('self',3),link('last',3),link('next',3)]},3,'123','us',True),(None,True))
     def test_single_page_empty_feed(self):
-        self.assertEqual(pagination({'link':[link('self',1),link('last',1)]},1,'123','us',False),(None,True))
+        self.assertEqual(pagination({'link':[link('self',1),link('last',1)]},1,'123','us',False),(UNVERIFIED,False))
     def test_limit_is_not_terminal(self):
         self.assertEqual(pagination({'link':[link('self',10),link('last',11),link('next',11)]},10,'123','us',True),(LIMIT,False))
         # Simulate ten recovery slices loading the same persisted limit.
@@ -92,8 +92,8 @@ class AlternateAppleSources(unittest.TestCase):
         self.assertEqual(parse_web_page(payload,'us','123',0),([('42',3,'text')],'web:20',False,0))
     def test_empty_web_does_not_prove_exhaustion(self):
         self.assertEqual(parse_web_page({'data':[]},'us','123',0),([],EMPTY,False,0))
-    def test_terminal_web_short_page(self):
-        self.assertEqual(parse_web_page({'data':[{'id':'42','attributes':{'rating':3,'review':'text'}}]},'us','123',0),([('42',3,'text')],None,True,0))
+    def test_short_website_page_is_not_exhaustion(self):
+        self.assertEqual(parse_web_page({'data':[{'id':'42','attributes':{'rating':3,'review':'text'}}]},'us','123',0),([('42',3,'text')],UNVERIFIED,False,0))
     def test_web_rejects_wrong_store_and_repeated_offset(self):
         for nxt in ('/api/apps/v1/catalog/gb/apps/123/reviews?offset=20','/api/apps/v1/catalog/us/apps/123/reviews?offset=0','https://example.com/api/apps/v1/catalog/us/apps/123/reviews?offset=20'):
             rows,cursor,terminal,bad=parse_web_page({'data':[{'id':'42','attributes':{'rating':3,'review':'text'}}],'next':nxt},'us','123',0)

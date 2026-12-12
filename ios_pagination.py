@@ -37,7 +37,8 @@ def pagination(feed,page,app_id,country,has_entries,limit=10):
     last=rels.get('last'); nxt=rels.get('next'); current=rels.get('self')
     if current is not None and current!=page: return UNVERIFIED,False
     if last is not None:
-        if page==last and (nxt is None or nxt==page): return None,True
+        if page==last and (nxt is None or nxt==page):
+            return (None,True) if has_entries and current==page else (UNVERIFIED,False)
         # Apple actually advertises next=current+1 on the last nonempty page.
         # Require confirmation instead of either trusting or rejecting the contradiction.
         if page==last and nxt==page+1 and current==page and has_entries and rels.get('first')==1:

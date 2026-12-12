@@ -105,6 +105,15 @@ def _reconcile(paths,out,country,platform,repair_dir):
             db.commit()
         final=inspect(temp,country,platform)
         if final['foreign_apps'] or final['foreign_reviews']: raise ValueError('shard isolation failed')
+        # Confirm no application or review key from any valid input was lost.
+        with sqlite3.connect(temp) as db:
+            for _,path in valid:
+                db.execute('ATTACH DATABASE ? AS source_check',(str(path.resolve()),))
+                try:
+                    for table,columns in (('apps','platform,id,country'),('reviews','platform,app_id,country,id')):
+                        missing=db.execute(f'SELECT count(*) FROM (SELECT {columns} FROM source_check.{table} WHERE country=? AND platform=? EXCEPT SELECT {columns} FROM main.{table})',(country,platform)).fetchone()[0]
+                        if missing: raise ValueError(f'Recovery lost {missing} {table} keys')
+                finally: db.execute('DETACH DATABASE source_check')
         temp.replace(out)
     finally:
         if temp.exists(): temp.unlink()
