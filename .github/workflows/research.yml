@@ -1,0 +1,54 @@
+name: App market research
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: research-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+jobs:
+  android_language_probe:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -p 'test_*.py'
+      - name: Restore immutable baseline and diagnostic delta
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16626638014/zip" > baseline.zip
+          mkdir -p baseline
+          unzip -q baseline.zip research.sqlite -d baseline
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16636181467/zip" > prior.zip
+          unzip -q prior.zip -d prior
+      - uses: actions/cache/restore@v5
+        with:
+          path: android-state/
+          key: android-language-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: android-language-v1-
+      - name: Compare English and local language requests
+        run: python -u android_language_probe.py
+      - name: Publish diagnostic summary
+        if: always() && hashFiles('android-output/summary.md') != ''
+        run: cat android-output/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/cache/save@v5
+        if: always() && hashFiles('android-state/source_state.json') != ''
+        with:
+          path: android-state/
+          key: android-language-v1-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: android-language-probe-${{ github.run_id }}
+          path: |
+            android-output/
+            android-state/
+          retention-days: 14

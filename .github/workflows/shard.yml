@@ -1,0 +1,83 @@
+name: Collect one storefront
+on:
+  workflow_call:
+    inputs:
+      country:
+        required: true
+        type: string
+      platform:
+        required: true
+        type: string
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      COUNTRY: ${{ inputs.country }}
+      PLATFORM: ${{ inputs.platform }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - uses: actions/cache/restore@v5
+        id: recovery-cache
+        with:
+          path: results/research.sqlite
+          key: checkpoint-v11-${{ inputs.country }}-${{ inputs.platform }}-${{ github.run_id }}-${{ github.run_attempt }}-restore
+          restore-keys: |
+            checkpoint-v11-${{ inputs.country }}-${{ inputs.platform }}-
+      - name: Restore validated evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVERY_CACHE_KEY: ${{ steps.recovery-cache.outputs.cache-matched-key }}
+        run: python -u run_shard.py restore "$COUNTRY" "$PLATFORM"
+      - uses: ./.github/actions/collection-slice
+        if: success() && hashFiles('results/complete.flag') == '' && hashFiles('results/recovery_blocked.flag') == ''
+        with:
+          index: '1'
+      - uses: ./.github/actions/collection-slice
+        if: success() && hashFiles('results/complete.flag') == '' && hashFiles('results/recovery_blocked.flag') == ''
+        with:
+          index: '2'
+      - uses: ./.github/actions/collection-slice
+        if: success() && hashFiles('results/complete.flag') == '' && hashFiles('results/recovery_blocked.flag') == ''
+        with:
+          index: '3'
+      - uses: ./.github/actions/collection-slice
+        if: success() && hashFiles('results/complete.flag') == '' && hashFiles('results/recovery_blocked.flag') == ''
+        with:
+          index: '4'
+      - uses: ./.github/actions/collection-slice
+        if: success() && hashFiles('results/complete.flag') == '' && hashFiles('results/recovery_blocked.flag') == ''
+        with:
+          index: '5'
+      - uses: ./.github/actions/collection-slice
+        if: success() && hashFiles('results/complete.flag') == '' && hashFiles('results/recovery_blocked.flag') == ''
+        with:
+          index: '6'
+      - uses: ./.github/actions/collection-slice
+        if: success() && hashFiles('results/complete.flag') == '' && hashFiles('results/recovery_blocked.flag') == ''
+        with:
+          index: '7'
+      - uses: ./.github/actions/collection-slice
+        if: success() && hashFiles('results/complete.flag') == '' && hashFiles('results/recovery_blocked.flag') == ''
+        with:
+          index: '8'
+      - uses: ./.github/actions/collection-slice
+        if: success() && hashFiles('results/complete.flag') == '' && hashFiles('results/recovery_blocked.flag') == ''
+        with:
+          index: '9'
+      - uses: ./.github/actions/collection-slice
+        if: success() && hashFiles('results/complete.flag') == '' && hashFiles('results/recovery_blocked.flag') == ''
+        with:
+          index: '10'
+      - name: Verify final coverage
+        run: python -u run_shard.py report "$COUNTRY" "$PLATFORM"
+      - uses: actions/upload-artifact@v6
+        if: always() && hashFiles('results/research.sqlite') != ''
+        with:
+          name: recovery-${{ inputs.country }}-${{ inputs.platform }}
+          path: results/
+          retention-days: 14
