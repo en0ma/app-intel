@@ -1,6 +1,6 @@
 import unittest,tempfile,zipfile
 from pathlib import Path
-from archive_probe import inspect,columns,parse_row
+from archive_probe import inspect,columns,parse_row,public_files
 class ArchiveProbe(unittest.TestCase):
     def test_requires_exact_identity(self):
         self.assertIsNone(parse_row({'App':'name','Review':'text'},columns(['App','Review'])))
@@ -22,4 +22,11 @@ class ArchiveProbe(unittest.TestCase):
             r=inspect(p,{('us','1'):0},set())
             self.assertEqual(r['counts']['valid_exact_identity_rows'],0)
             self.assertEqual(r['matching_unresolved_tasks'],0)
+    def test_public_metadata_requires_pinned_version(self):
+        with self.assertRaises(ValueError): public_files({'version':3,'files':[]})
+    def test_public_file_manifest(self):
+        record={'version':2,'doi':{'id':'10.17632/75g52mjmpf.2'},'files':[{'filename':'reviews.csv','content_details':{'size':4,'download_url':'https://example.org/public.csv'}}]}
+        self.assertEqual(public_files(record)[0]['url'],'https://example.org/public.csv')
+        record['files'][0]['content_details']['download_url']='http://example.org/public.csv'
+        with self.assertRaises(ValueError): public_files(record)
 if __name__=='__main__':unittest.main()

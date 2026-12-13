@@ -23,7 +23,7 @@ from verify_collection import audit
 
 DOI='10.17632/75g52mjmpf.2'
 PAGE='https://data.mendeley.com/datasets/75g52mjmpf/2'
-ARCHIVE='https://api.data.mendeley.com/datasets/75g52mjmpf/zip?version=2'
+PUBLIC_RECORD='https://data.mendeley.com/public-api/datasets/75g52mjmpf?version=2'
 MAX_BYTES=150*1024*1024
 ALIASES={
     'app':('appid','appleappid','trackid','applicationid'),
@@ -60,27 +60,80 @@ def parse_row(row,mapping):
     except (TypeError,ValueError,KeyError,AttributeError):
         return None
 
-def download(url,path):
-    req=Request(url,headers={'User-Agent':'AppIntel-Archive-Audit/1.0','Accept':'application/zip,application/json'})
-    with urlopen(req,timeout=45) as response:
-        kind=response.headers.get('Content-Type','')
-        if 'json' in kind:
-            data=json.load(response)
-            link=data if isinstance(data,str) else next((data[k] for k in ('url','download_url','downloadUrl','uri','href') if isinstance(data,dict) and isinstance(data.get(k),str)),None)
-            if not link or urlsplit(link).scheme!='https':
-                raise ValueError('Archive API did not return HTTPS download URI')
-            req=Request(link,headers={'User-Agent':'AppIntel-Archive-Audit/1.0'})
-            with urlopen(req,timeout=45) as source: copy_bounded(source,path)
-        else: copy_bounded(response,path)
+def public_files(record):
+    if not isinstance(record,dict) or str(record.get('version'))!='2':
+        raise ValueError('Public metadata does not establish requested version 2')
+    identity=record.get('doi')
+    if isinstance(identity,dict): identity=identity.get('id')
+    if identity and identity!=DOI: raise ValueError('Unexpected dataset DOI')
+    entries=record.get('files')
+    if not isinstance(entries,list) or not entries:
+        raise ValueError('No public file metadata')
+    result=[]
+    for entry in entries:
+        if not isinstance(entry,dict): raise ValueError('Invalid file metadata')
+        details=entry.get('content_details') or {}
+        name=entry.get('filename') or entry.get('name')
+        if not isinstance(name,str) or not name: raise ValueError('Missing filename')
+        suffix=Path(name).suffix.lower()
+        item=dict(name=name,size=details.get('size') or entry.get('size'),format=suffix)
+        if suffix in ('.csv','.zip'):
+            link=details.get('download_url')
+            if not isinstance(link,str): raise ValueError('No public download URL')
+            parsed=urlsplit(link)
+            if parsed.scheme!='https' or not parsed.hostname or parsed.username or parsed.password:
+                raise ValueError('Invalid public download URL')
+            item['url']=link
+            item['sha256']=details.get('sha256_hash')
+        result.append(item)
+    return result
 
-def copy_bounded(source,path):
+def download_public(path, metadata):
+    request=Request(PUBLIC_RECORD,headers={'User-Agent':'AppIntel-Archive-Audit/1.0','Accept':'application/json'})
+    with urlopen(request,timeout=30) as response:
+        payload=json.loads(response.read(4*1024*1024+1))
+    entries=public_files(payload)
+    metadata['public_files']=[{k:v for k,v in item.items() if k not in ('url','sha256')} for item in entries]
+    selected=[item for item in entries if 'url' in item]
+    if not selected: raise ValueError('No CSV or ZIP files published in public metadata')
+    consumed=0
+    expanded=0
+    with tempfile.TemporaryDirectory() as folder, zipfile.ZipFile(path,'w',compression=zipfile.ZIP_DEFLATED) as output:
+        for index,item in enumerate(selected):
+            size=item.get('size')
+            if isinstance(size,(int,float)) and consumed+size>MAX_BYTES:
+                raise ValueError('Archive exceeds diagnostic byte budget')
+            target=Path(folder)/str(index)
+            with urlopen(Request(item['url'],headers={'User-Agent':'AppIntel-Archive-Audit/1.0'}),timeout=45) as response:
+                copy_bounded(response,target,MAX_BYTES-consumed)
+            consumed+=target.stat().st_size
+            if isinstance(size,int) and target.stat().st_size!=size:
+                raise ValueError('Published file size mismatch')
+            if item.get('sha256'):
+                with target.open('rb') as stream:
+                    if hashlib.file_digest(stream,'sha256').hexdigest().lower()!=str(item['sha256']).lower():
+                        raise ValueError('Published file checksum mismatch')
+            if item['format']=='.csv':
+                expanded+=target.stat().st_size
+                if expanded>MAX_BYTES*4: raise ValueError('Expanded archive too large')
+                output.write(target,f'{index}/{Path(item["name"]).name}')
+            else:
+                with zipfile.ZipFile(target) as nested:
+                    for member in nested.infolist():
+                        if member.is_dir() or not member.filename.lower().endswith('.csv'): continue
+                        expanded+=member.file_size
+                        if expanded>MAX_BYTES*4: raise ValueError('Expanded archive too large')
+                        with nested.open(member) as source, output.open(f'{index}/{member.filename}','w') as dest:
+                            while block:=source.read(1024*1024): dest.write(block)
+    metadata['downloaded_bytes']=consumed
+def copy_bounded(source,path,limit=MAX_BYTES):
     size=0
     with path.open('wb') as out:
         while True:
             block=source.read(1024*1024)
             if not block: break
             size+=len(block)
-            if size>MAX_BYTES: raise ValueError('Archive exceeds diagnostic byte budget')
+            if size>limit: raise ValueError('Archive exceeds diagnostic byte budget')
             out.write(block)
 
 def inspect(path,outstanding,known):
@@ -143,12 +196,12 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         archive=Path(folder)/'archive.zip'
         try:
-            download(ARCHIVE,archive)
-            result['sha256']=hashlib.file_digest(archive.open('rb'),'sha256').hexdigest()
+            download_public(archive,result)
+            with archive.open('rb') as stream: result['sha256']=hashlib.file_digest(stream,'sha256').hexdigest()
             result.update(inspect(archive,outstanding,known))
-            result['status']='audited'
+            result['status']='audited' if result['counts'].get('valid_exact_identity_rows',0) else 'no_verified_identity_rows'
         except (OSError,ValueError,zipfile.BadZipFile,UnicodeError,csv.Error) as exc:
-            result.update(status='unavailable_or_unsupported',error_type=type(exc).__name__,http=getattr(exc,'code',None))
+            result.update(status='unavailable_or_unsupported',error_type=type(exc).__name__,http=getattr(exc,'code',None),detail=str(exc) if isinstance(exc,ValueError) else None)
     (out/'report.json').write_text(json.dumps(result,indent=2))
     summary=['# Historical archive diagnostic','',f"Source: {PAGE} ({DOI})",f"Status: {result['status']}",f"Prior recovered rows retained: {retained}"]
     summary += [f"{k}: {v}" for k,v in result.get('counts',{}).items()]
