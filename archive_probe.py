@@ -24,6 +24,7 @@ from verify_collection import audit
 DOI='10.17632/75g52mjmpf.2'
 PAGE='https://data.mendeley.com/datasets/75g52mjmpf/2'
 PUBLIC_RECORD='https://data.mendeley.com/public-api/datasets/75g52mjmpf?version=2'
+PUBLIC_FILES='https://data.mendeley.com/public-api/datasets/75g52mjmpf/files?folder_id=root&version=2'
 MAX_BYTES=150*1024*1024
 ALIASES={
     'app':('appid','appleappid','trackid','applicationid'),
@@ -92,6 +93,14 @@ def download_public(path, metadata):
     request=Request(PUBLIC_RECORD,headers={'User-Agent':'AppIntel-Archive-Audit/1.0','Accept':'application/json'})
     with urlopen(request,timeout=30) as response:
         payload=json.loads(response.read(4*1024*1024+1))
+    if not isinstance(payload,dict) or str(payload.get('version'))!='2':
+        raise ValueError('Public metadata does not establish requested version 2')
+    if not payload.get('files'):
+        with urlopen(Request(PUBLIC_FILES,headers={'User-Agent':'AppIntel-Archive-Audit/1.0','Accept':'application/json'}),timeout=30) as response:
+            listing=json.loads(response.read(4*1024*1024+1))
+        if not isinstance(listing,list): raise ValueError('Unexpected public file listing format')
+        payload=dict(payload,files=listing)
+        metadata['manifest_source']=PUBLIC_FILES
     entries=public_files(payload)
     metadata['public_files']=[{k:v for k,v in item.items() if k not in ('url','sha256')} for item in entries]
     selected=[item for item in entries if 'url' in item]
